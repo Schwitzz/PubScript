@@ -1,0 +1,259 @@
+/**
+ * Core domain types — the single source of truth for the PubScript data model.
+ *
+ * These interfaces are consumed by the app, the packages, AND the server.
+ * Code against `packages/core`, never against a specific backend.
+ *
+ * All IDs are ULIDs (sortable, collision-free). All timestamps are UTC ISO-8601.
+ * See PLAN.md §3.3.
+ */
+
+/** A user's role within an instance. */
+export type Role = "admin" | "author";
+
+/** Permission levels a user may hold over a project. */
+export type Permission = "read" | "edit";
+
+export interface User {
+  id: string;
+  email: string;
+  displayName: string;
+  role: Role;
+  /** Optional, never required in v1. */
+  passKey?: string;
+  createdAt: string;
+}
+
+export interface Project {
+  id: string;
+  projectId: string;
+  title: string;
+  ownerId: string;
+  sharedWith: Array<{ userId: string; perm: Permission }>;
+  settings: ProjectSettings;
+  cover: Cover;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProjectSettings {
+  /** ISO language code used for spellcheck / grammar. */
+  language: string;
+  /** Default AI provider id for this project. */
+  defaultProviderId?: string;
+  [key: string]: unknown;
+}
+
+export interface Cover {
+  color: string;
+  /** Optional data-URI or remote URL. */
+  image?: string;
+}
+
+/** Reduced project shape for list views. */
+export interface ProjectMeta {
+  id: string;
+  projectId: string;
+  title: string;
+  ownerId: string;
+  cover: Cover;
+  createdAt: string;
+  updatedAt: string;
+  /** Permission the current user holds over this project. */
+  perm: Permission;
+  /** True when the current user owns the project. */
+  owned: boolean;
+}
+
+export interface NewProject {
+  title: string;
+  cover?: Partial<Cover>;
+  language?: string;
+}
+
+/** JSON form of a ProseMirror document (the TipTap schema). */
+export interface ProseMirrorDoc {
+  type: "doc";
+  content: JsonNode[];
+}
+
+export type JsonNode = Record<string, unknown>;
+
+export interface Book {
+  id: string;
+  projectId: string;
+  title: string;
+  order: number;
+  chapters: Chapter[];
+}
+
+export interface Chapter {
+  id: string;
+  bookId: string;
+  projectId: string;
+  title: string;
+  doc: ProseMirrorDoc;
+  /** Optimistic-concurrency revision counter. */
+  rev: number;
+  order: number;
+  meta: ChapterMeta;
+}
+
+export interface ChapterMeta {
+  wordCount: number;
+  /** Scene-break positions, computed from `doc`. */
+  scenes: Array<{ from: number; to: number }>;
+  updatedAt: string;
+}
+
+/** A scene is a `sceneBreak` node inside a document (Chunk 3). */
+export interface SceneMeta {
+  id: string;
+  title?: string;
+}
+
+export interface Character {
+  id: string;
+  projectId: string;
+  name: string;
+  role: string;
+  bio: string;
+  appearance: string;
+  voice: string;
+  relationships: Array<{ targetId: string; kind: RelationshipKind; note: string }>;
+  arc: string;
+  status: string;
+  tags: string[];
+}
+
+export type RelationshipKind =
+  | "ally"
+  | "rival"
+  | "family"
+  | "mentor"
+  | "romantic"
+  | "custom";
+
+export type WorldItemKind = "location" | "faction" | "item" | "glossary" | "system";
+
+export interface WorldItem {
+  id: string;
+  projectId: string;
+  kind: WorldItemKind;
+  name: string;
+  fields: Record<string, string>;
+}
+
+export type BeatTemplate =
+  | "three-act"
+  | "save-the-cat"
+  | "seven-point"
+  | "custom";
+
+export type BeatStatus = "draft" | "revised" | "locked";
+
+export interface PlotBeat {
+  id: string;
+  projectId: string;
+  template: BeatTemplate;
+  title: string;
+  description: string;
+  status: BeatStatus;
+  chapterId?: string;
+  order: number;
+  notes: string;
+}
+
+export interface TimelineEvent {
+  id: string;
+  projectId: string;
+  /** Either a fictional calendar or a real date. */
+  when: { era?: string; day?: number } | string;
+  title: string;
+  description: string;
+  chapterId?: string;
+  links: string[];
+}
+
+export interface FlowNode {
+  id: string;
+  type: "character" | "world" | "chapter" | "note" | "image" | "group";
+  position: { x: number; y: number };
+  data: Record<string, unknown>;
+}
+
+export interface FlowEdge {
+  id: string;
+  source: string;
+  target: string;
+  type: "leads-to" | "contrasts" | "causes" | "custom";
+  label?: string;
+}
+
+export interface Board {
+  id: string;
+  projectId: string;
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+}
+
+export interface Note {
+  id: string;
+  projectId: string;
+  body: string;
+  pinned: boolean;
+  tags: string[];
+  linkedTo?: string;
+}
+
+export type SuggestionKind =
+  | "replace"
+  | "insert"
+  | "delete"
+  | "entity-update"
+  | "draft";
+
+export type SuggestionStatus = "pending" | "accepted" | "rejected" | "pinned";
+
+export interface SuggestionTarget {
+  docId: string;
+  /** A stable node anchor, not a raw offset (see PLAN.md §5.5). */
+  range?: { nodeId: string };
+  nodePath?: number[];
+}
+
+export interface Suggestion {
+  id: string;
+  sessionId: string;
+  target: SuggestionTarget;
+  before: string;
+  after: string;
+  rationale: string;
+  kind: SuggestionKind;
+  status: SuggestionStatus;
+}
+
+export type AISessionRole = "editor" | "reader" | "publisher" | "co-author";
+
+export interface AISession {
+  id: string;
+  projectId: string;
+  role: AISessionRole;
+  model: string;
+  settings: Record<string, unknown>;
+  messages: Array<{ role: "system" | "user" | "assistant"; content: string }>;
+  suggestions: Suggestion[];
+}
+
+/** A reference to a document that can be saved through the adapter. */
+export interface DocumentRef {
+  id: string;
+  projectId: string;
+  bookId?: string;
+  title: string;
+  doc: ProseMirrorDoc;
+  rev: number;
+}
+
+/** A generic entity — the discriminated union handled by the entity engine. */
+export type Entity = Character | WorldItem | Note;

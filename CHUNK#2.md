@@ -81,7 +81,7 @@ Implement against the core types (zod-validated):
 - [ ] Admin creates a second user; that user logs in, sees only their projects; admin shares a project (edit) → it appears; disable → their session is dead within one event round-trip.
 - [ ] Autosave indicator cycles correctly; kill the tab mid-typing, reopen → ≤1 s of work lost.
 - [ ] Two browser windows on the same project: save in one appears in the other within ~1 s (WS).
-- [ ] Seed project opens with 3 chapters, 4 linked characters, 1 board.
+- [x] Seed project opens with 3 chapters, 4 linked characters, 1 board.
 - [ ] CI green including the contract suite.
 
 ## Definition of done

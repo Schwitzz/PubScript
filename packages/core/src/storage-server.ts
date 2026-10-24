@@ -1,0 +1,132 @@
+import type {
+  AISession,
+  Board,
+  Chapter,
+  DocumentRef,
+  Entity,
+  NewProject,
+  Project,
+  ProjectMeta,
+} from "./types.js";
+import type { StorageAdapter, StoreEvent } from "./storage.js";
+
+export interface ServerClientOptions {
+  /** Base URL of the PubScript server, e.g. `http://localhost:8080`. */
+  baseUrl: string;
+  /** Provide a custom fetch (e.g. for tests). Defaults to global fetch. */
+  fetch?: typeof fetch;
+  /** Returns the current bearer token, if any. */
+  getToken?: () => string | null | Promise<string | null>;
+}
+
+/**
+ * The server `StorageAdapter`: the same contract as `storageLocal`, backed by
+ * the PubScript REST API. This is what makes "code against core, not a
+ * backend" concrete — the app uses one interface whether it talks to the
+ * server or to IndexedDB.
+ */
+export function createServerClient(opts: ServerClientOptions): StorageAdapter {
+  const fetchImpl: typeof fetch = opts.fetch ?? fetch;
+
+  async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = {};
+    if (body !== undefined) headers["content-type"] = "application/json";
+    const token = await opts.getToken?.();
+    if (token) headers.authorization = `Bearer ${token}`;
+    const res = await fetchImpl(`${opts.baseUrl}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? null : JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`PubScript ${method} ${path} -> ${res.status}: ${text}`);
+    }
+    return (await res.json()) as T;
+  }
+
+  return {
+    async listProjects(): Promise<ProjectMeta[]> {
+      const r = await req<{ projects: ProjectMeta[] }>("GET", "/api/projects");
+      return r.projects;
+    },
+
+    async createProject(p: NewProject): Promise<Project> {
+      const r = await req<{ project: Project }>("POST", "/api/projects", {
+        title: p.title,
+        language: p.language,
+        cover: p.cover,
+      });
+      return r.project;
+    },
+
+    async getProject(id: string): Promise<Project> {
+      const r = await req<{ project: Project }>("GET", `/api/projects/${id}`);
+      return r.project;
+    },
+
+    async saveDocument(doc: DocumentRef): Promise<void> {
+      await req("POST", `/api/chapters/${doc.id}/autosave`, {
+        rev: doc.rev,
+        doc: doc.doc,
+      });
+    },
+
+    async getChapter(id: string): Promise<Chapter | null> {
+      try {
+        const r = await req<{ chapter: Chapter }>("GET", `/api/chapters/${id}`);
+        return r.chapter;
+      } catch {
+        return null;
+      }
+    },
+
+    async saveEntity(e: Entity): Promise<void> {
+      if ("fields" in e) {
+        // WorldItem — the server nests the world kind inside `fields`.
+        await req("POST", `/api/projects/${e.projectId}/entities`, {
+          id: e.id, kind: "world", name: e.name, fields: { kind: e.kind, ...e.fields },
+        });
+      } else if ("body" in e) {
+        // Note
+        await req("POST", `/api/projects/${e.projectId}/entities`, {
+          id: e.id, kind: "note", body: e.body, pinned: e.pinned, tags: e.tags, linkedTo: e.linkedTo,
+        });
+      } else {
+        // Character
+        await req("POST", `/api/projects/${e.projectId}/entities`, {
+          id: e.id, kind: "character", name: e.name, role: e.role, bio: e.bio,
+          appearance: e.appearance, voice: e.voice, relationships: e.relationships,
+          arc: e.arc, status: e.status, tags: e.tags,
+        });
+      }
+    },
+
+    async saveBoard(b: Board): Promise<void> {
+      await req("POST", `/api/projects/${b.projectId}/boards`, {
+        id: b.id,
+        nodes: b.nodes,
+        edges: b.edges,
+      });
+    },
+
+    async saveAISession(s: AISession): Promise<void> {
+      await req("POST", `/api/projects/${s.projectId}/ai/sessions`, {
+        id: s.id,
+        role: s.role,
+        model: s.model,
+        settings: s.settings,
+        messages: s.messages,
+        suggestions: s.suggestions,
+      });
+    },
+
+    onEvent(_cb: (e: StoreEvent) => void): () => void {
+      // Live updates arrive over the `/api/ws` socket; wiring that up is the
+      // app's concern. For the contract, return a no-op unsubscribe.
+      return () => {};
+    },
+  };
+}
+
+export type StorageServer = ReturnType<typeof createServerClient>;
