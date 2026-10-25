@@ -73,3 +73,8 @@ export async function start() {
   await app.listen({ port: config.port, host: "0.0.0.0" });
   return app;
 }
+
+start().catch((err) => {
+  console.error("Failed to start server:", err);
+  process.exit(1);
+});
