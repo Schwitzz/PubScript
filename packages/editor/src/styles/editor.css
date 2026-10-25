@@ -1,0 +1,70 @@
+/**
+ * PubScript editor styles.
+ *
+ * These styles scope to the editor root (`.ps-editor`) so they never leak into
+ * the surrounding app. The writing surface (apps/web) is responsible for the
+ * font system, theming, and layout; this file only styles the editor's own
+ * rendered nodes.
+ */
+
+.ps-editor {
+  color: inherit;
+  font-family: inherit;
+  line-height: inherit;
+}
+
+.ps-editor-content {
+  min-height: 20rem;
+  outline: none;
+}
+
+.ps-editor-content :first-child {
+  margin-top: 0;
+}
+
+/* Scene break — a centered, non-textual divider. */
+.ps-scene-break {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 1.5rem 0;
+}
+
+.ps-scene-break-inner {
+  border: none;
+  background: none;
+  cursor: default;
+  font-size: 1rem;
+  letter-spacing: 0.5rem;
+  color: currentColor;
+  opacity: 0.6;
+  padding: 0 1rem;
+}
+
+.ps-scene-break[data-selected=""] .ps-scene-break-inner {
+  opacity: 1;
+}
+
+/* Footnote marker (inline) and area (block). */
+span.footnote {
+  cursor: default;
+  vertical-align: super;
+  font-size: 0.75em;
+  color: color-mix(in srgb, currentColor 70%, transparent);
+}
+
+aside.footnote-area {
+  border-inline-start: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  padding-inline-start: 1rem;
+  margin: 1rem 0;
+  color: color-mix(in srgb, currentColor 80%, transparent);
+}
+
+.footnote-number {
+  font-weight: 600;
+  margin: 0;
+}
+
+.footnote-body {
+  margin: 0;
+}
