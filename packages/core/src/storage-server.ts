@@ -1,6 +1,7 @@
 import type {
   AISession,
   Board,
+  Book,
   Chapter,
   DocumentRef,
   Entity,
@@ -63,6 +64,21 @@ export function createServerClient(opts: ServerClientOptions): StorageAdapter {
     async getProject(id: string): Promise<Project> {
       const r = await req<{ project: Project }>("GET", `/api/projects/${id}`);
       return r.project;
+    },
+
+    async createBook(b: { projectId: string; title: string }): Promise<Book> {
+      const r = await req<{ book: Book }>("POST", `/api/projects/${b.projectId}/books`, { title: b.title });
+      return r.book;
+    },
+
+    async listBooks(projectId: string): Promise<Book[]> {
+      const r = await req<{ books: Book[] }>("GET", `/api/projects/${projectId}/books`);
+      return r.books;
+    },
+
+    async listChapters(bookId: string): Promise<Chapter[]> {
+      const r = await req<{ chapters: Chapter[] }>("GET", `/api/books/${bookId}/chapters`);
+      return r.chapters;
     },
 
     async saveDocument(doc: DocumentRef): Promise<void> {

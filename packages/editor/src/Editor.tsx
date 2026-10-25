@@ -47,8 +47,8 @@ export interface PubScriptEditorHookOptions extends Omit<UseEditorOptions, "exte
   editor?: TipTapEditor;
   /** Decoration source to render. Defaults to the empty stub. */
   decorationSource?: PubScriptDecorationSource;
-  /** Initial document content (ProseMirror JSON or HTML string). */
-  content?: string;
+  /** Initial document content (ProseMirror JSON). */
+  content?: Content;
   /** Called on every transaction with the live editor instance. */
   onUpdate?: (editor: TipTapEditor) => void;
   /** Whether the editor is editable. */
@@ -72,7 +72,7 @@ export function usePubScriptEditor(options: PubScriptEditorHookOptions = {}) {
   const editor = useEditor({
     editable,
     extensions: pubScriptExtensions,
-    ...(content !== undefined ? { content: content as Content } : {}),
+    ...(content !== undefined ? { content } : {}),
     ...useEditorOptions,
   });
 
@@ -117,8 +117,8 @@ export function usePubScriptEditor(options: PubScriptEditorHookOptions = {}) {
 /**
  * Convenience factory for a headless editor instance, shared across the app.
  */
-export function createEditorInstance(content?: string): TipTapEditor {
-  return createPubScriptEditor(content === undefined ? {} : { content: content as Content });
+export function createEditorInstance(content?: Content): TipTapEditor {
+  return createPubScriptEditor(content === undefined ? {} : { content });
 }
 
 export { createPubScriptEditor, pubScriptExtensions };

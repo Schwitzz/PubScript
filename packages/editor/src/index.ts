@@ -43,3 +43,8 @@ export {
 export { serializeToMarkdown, parseMarkdown, markdownInputRules, markdownPasteRules } from "./markdown.js";
 
 export { throttle, createIdleDetector } from "./perf.js";
+
+// Re-export the TipTap render surface and editor type so consumers of the
+// package never import TipTap directly.
+export { EditorContent } from "@tiptap/react";
+export type { Editor } from "@tiptap/core";

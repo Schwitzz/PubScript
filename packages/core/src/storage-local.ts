@@ -2,6 +2,7 @@ import Dexie, { type Table } from "dexie";
 import type {
   AISession,
   Board,
+  Book,
   Chapter,
   DocumentRef,
   Entity,
@@ -22,6 +23,7 @@ interface EntityRec {
 
 class PubScriptDB extends Dexie {
   projects!: Table<Project, string>;
+  books!: Table<Book, string>;
   chapters!: Table<Chapter, string>;
   entities!: Table<EntityRec, string>;
   boards!: Table<Board, string>;
@@ -31,6 +33,7 @@ class PubScriptDB extends Dexie {
     super("pubscript");
     this.version(1).stores({
       projects: "id, projectId",
+      books: "id, projectId",
       chapters: "id, bookId, projectId",
       entities: "key, projectId, kind",
       boards: "id, projectId",
@@ -84,6 +87,23 @@ export const storageLocal: StorageAdapter = {
     const p = await db.projects.get(id);
     if (!p) throw new Error(`project ${id} not found`);
     return p;
+  },
+
+  async createBook(b: { projectId: string; title: string }): Promise<Book> {
+    const id = createUlid();
+    const book: Book = { id, projectId: b.projectId, title: b.title, order: 0, chapters: [] };
+    await db.books.put(book);
+    return book;
+  },
+
+  async listBooks(projectId: string): Promise<Book[]> {
+    const rows = await db.books.where("projectId").equals(projectId).toArray();
+    return rows.sort((a, b) => a.order - b.order);
+  },
+
+  async listChapters(bookId: string): Promise<Chapter[]> {
+    const rows = await db.chapters.where("bookId").equals(bookId).toArray();
+    return rows.sort((a, b) => a.order - b.order);
   },
 
   async saveDocument(doc: DocumentRef): Promise<void> {

@@ -1,0 +1,161 @@
+/**
+ * Writing-view styles (apps/web).
+ *
+ * The editor's own nodes are styled by @pubscript/editor/styles (scoped to
+ * `.ps-editor`). This file styles the writing surface around it: the toolbar,
+ * the autosave indicator, the chapter selector, and the status bar. The prose
+ * column itself reuses `.ps-content` from the AppShell stylesheet.
+ */
+
+/* Fills the ps-main slot (flex: 1, overflow: hidden) with a scroll region. */
+.ps-writing-slot {
+  height: 100%;
+  overflow: auto;
+}
+
+/* Toolbar: chapter selector left, autosave indicator right. */
+.ps-writing-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 24px;
+  background: color-mix(in srgb, var(--ps-surface) 88%, transparent);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--ps-border);
+}
+
+/* Chapter selector. */
+.ps-chapter-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ps-chapter-select-label {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ps-text-muted);
+}
+
+.ps-chapter-select select {
+  appearance: none;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ps-text);
+  background: var(--ps-surface-2);
+  border: 1px solid var(--ps-border);
+  border-radius: 8px;
+  padding: 6px 30px 6px 10px;
+  cursor: pointer;
+  max-width: 320px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ps-text-muted) 50%),
+    linear-gradient(135deg, var(--ps-text-muted) 50%, transparent 50%);
+  background-position: calc(100% - 16px) calc(0.6em), calc(100% - 11px) calc(0.6em);
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+
+.ps-chapter-select select:hover {
+  background-color: var(--ps-border);
+}
+
+.ps-chapter-select select:focus {
+  outline: none;
+  border-color: var(--ps-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ps-accent) 30%, transparent);
+}
+
+/* Autosave indicator. */
+.ps-autosave-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ps-text-muted);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--ps-surface-2);
+  border: 1px solid var(--ps-border);
+  white-space: nowrap;
+}
+
+.ps-autosave-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ps-text-muted);
+  opacity: 0.5;
+  flex: none;
+}
+
+.ps-autosave-indicator[data-status="saved"] .ps-autosave-dot {
+  background: var(--ps-success);
+  opacity: 1;
+}
+
+.ps-autosave-indicator[data-status="dirty"] .ps-autosave-dot {
+  background: var(--ps-warning);
+  opacity: 1;
+}
+
+.ps-autosave-indicator[data-status="saving"] .ps-autosave-dot {
+  background: var(--ps-accent);
+  opacity: 1;
+  animation: ps-pulse 1s ease-in-out infinite;
+}
+
+@keyframes ps-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.5); opacity: 0.5; }
+}
+
+/* Status bar: word count, scene count, chapter title. */
+.ps-writing-status {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 6px 24px;
+  font-size: 12px;
+  color: var(--ps-text-muted);
+  background: color-mix(in srgb, var(--ps-surface) 88%, transparent);
+  backdrop-filter: blur(8px);
+  border-top: 1px solid var(--ps-border);
+}
+
+.ps-writing-status .ps-writing-status-note {
+  margin-inline-start: auto;
+  font-style: italic;
+  opacity: 0.8;
+}
+
+/* The editor column: reuse the prose column from the AppShell. */
+.ps-editor-writing {
+  padding-top: 28px;
+  padding-bottom: 80px;
+}
+
+.ps-editor-writing .ps-editor {
+  min-height: 60vh;
+}
+
+/* Placeholder text inside the editor when it's empty. */
+.ps-editor .ProseMirror p.is-editor-empty::before {
+  content: attr(data-placeholder);
+  color: var(--ps-text-muted);
+  opacity: 0.5;
+  float: left;
+  pointer-events: none;
+  height: 0;
+}

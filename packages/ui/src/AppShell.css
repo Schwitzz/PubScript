@@ -118,12 +118,12 @@ body {
   overflow: auto;
 }
 .ps-content {
-  max-width: 820px;
+  max-width: var(--ps-font-measure, 720px);
   margin: 0 auto;
   padding: 32px 24px 96px;
   font-family: var(--ps-font-body);
-  font-size: 17px;
-  line-height: 1.75;
+  font-size: var(--ps-font-size, 17px);
+  line-height: var(--ps-font-leading, 1.75);
 }
 
 /* ---- Sidebar nav ---- */
@@ -137,7 +137,12 @@ body {
   align-items: center;
   gap: 8px;
 }
-.ps-logo .ps-logo-mark { color: var(--ps-accent); }
+.ps-logo .ps-logo-mark {
+  color: var(--ps-accent);
+  width: 1.35em;
+  height: 1.35em;
+  flex: none;
+}
 .ps-nav-section-title {
   font-size: 11px;
   text-transform: uppercase;

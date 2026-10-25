@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { applyTheme, type ThemeId } from "@pubscript/ui";
+import { applyFontSettings, applyTheme, type ThemeId } from "@pubscript/ui";
 
 export type Density = "compact" | "comfortable";
 
@@ -44,14 +44,16 @@ export interface SettingsStore extends AppSettings {
 
 export const useSettings = create<SettingsStore>((set, get) => {
   const initial = loadSettings();
-  // Apply the persisted theme on boot.
+  // Apply the persisted theme + font on boot.
   applyTheme(initial.theme);
+  applyFontSettings({ size: initial.fontSize });
 
   return {
     ...initial,
     set: (patch) => {
       const next = { ...get(), ...patch };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      if (patch.fontSize != null) applyFontSettings({ size: next.fontSize });
       set(next);
     },
     setTheme: (theme) => {
@@ -61,6 +63,7 @@ export const useSettings = create<SettingsStore>((set, get) => {
     reset: () => {
       localStorage.removeItem(STORAGE_KEY);
       applyTheme(DEFAULT_SETTINGS.theme);
+      applyFontSettings({ size: DEFAULT_SETTINGS.fontSize });
       set({ ...DEFAULT_SETTINGS });
     },
   };

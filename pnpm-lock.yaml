@@ -35,6 +35,9 @@ importers:
       '@pubscript/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@pubscript/editor':
+        specifier: workspace:*
+        version: link:../../packages/editor
       '@pubscript/ui':
         specifier: workspace:*
         version: link:../../packages/ui

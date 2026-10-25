@@ -6,6 +6,7 @@
 
 import type {
   Board,
+  Book,
   Chapter,
   DocumentRef,
   Entity,
@@ -29,6 +30,11 @@ export interface StorageAdapter {
   listProjects(): Promise<ProjectMeta[]>;
   createProject(p: NewProject): Promise<Project>;
   getProject(id: string): Promise<Project>;
+
+  // books & chapters
+  createBook(b: { projectId: string; title: string }): Promise<Book>;
+  listBooks(projectId: string): Promise<Book[]>;
+  listChapters(bookId: string): Promise<Chapter[]>;
 
   // content (debounced autosave)
   saveDocument(doc: DocumentRef): Promise<void>;

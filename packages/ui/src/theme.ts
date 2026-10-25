@@ -130,3 +130,39 @@ export function applyTheme(id: ThemeId): ThemeId {
 export function getActiveTheme(): ThemeId {
   return activeTheme;
 }
+
+/**
+ * Runtime font overrides for the writing surface. See PLAN.md §4.1/§4.7.
+ * These layer on top of the theme's base font families.
+ */
+export interface FontSettings {
+  /** Body font family override (falls back to the theme's body font). */
+  family: string;
+  /** Base body font size in px. */
+  size: number;
+  /** Line height as a unitless multiplier. */
+  leading: number;
+  /** Prose column max width (measure) in px. */
+  measure: number;
+}
+
+export const DEFAULT_FONT_SETTINGS: FontSettings = {
+  family: "",
+  size: 18,
+  leading: 1.7,
+  measure: 720,
+};
+
+/**
+ * Apply font settings by writing CSS variables to :root. The prose column
+ * (`.ps-content`) reads these; an empty `family` leaves the theme's body font
+ * in place. Safe to call before the DOM exists (no-op).
+ */
+export function applyFontSettings(s: Partial<FontSettings>): void {
+  const root = typeof document !== "undefined" ? document.documentElement : undefined;
+  if (!root) return;
+  if (s.size != null) root.style.setProperty("--ps-font-size", `${s.size}px`);
+  if (s.leading != null) root.style.setProperty("--ps-font-leading", String(s.leading));
+  if (s.measure != null) root.style.setProperty("--ps-font-measure", `${s.measure}px`);
+  if (s.family != null && s.family !== "") root.style.setProperty("--ps-font-body", s.family);
+}

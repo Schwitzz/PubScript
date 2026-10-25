@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { Routes, Route } from "react-router-dom";
 import { Sidebar, Topbar, CommandPalette } from "./components/index.js";
 import { ToastViewport } from "@pubscript/ui";
-import { Write } from "./routes/Write.js";
+import Write from "./routes/Write.js";
 import { Characters } from "./routes/Characters.js";
 import { Plot } from "./routes/Plot.js";
 import { Whiteboard } from "./routes/Whiteboard.js";

@@ -16,6 +16,15 @@ function mockAdapter(): StorageAdapter & { saved: DocumentRef[] } {
     async getProject() {
       throw new Error("not implemented");
     },
+    async createBook() {
+      throw new Error("not implemented");
+    },
+    async listBooks() {
+      return [];
+    },
+    async listChapters() {
+      return [];
+    },
     async getChapter() {
       return null;
     },
