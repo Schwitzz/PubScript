@@ -1,4 +1,4 @@
-import { useSettings, type Density } from "../store/settings.js";
+import { useSettings, FONT_FAMILIES, type Density, type FontFamily } from "../store/settings.js";
 import { Select, Button, toast } from "@pubscript/ui";
 import { THEME_IDS, THEME_LABELS } from "@pubscript/ui";
 
@@ -46,16 +46,56 @@ export function Settings() {
             ]}
           />
         </div>
+      </div>
+
+      <div className="ps-settings-group">
+        <h3>Typography</h3>
+
+        <div className="ps-settings-row">
+          <div>
+            <div className="ps-settings-label">Font</div>
+            <div className="ps-settings-desc">Body typeface for the writing column.</div>
+          </div>
+          <Select
+            value={s.fontFamily}
+            onChange={(e) => set({ fontFamily: e.target.value as FontFamily })}
+            options={FONT_FAMILIES.map((f) => ({ value: f.value, label: f.label }))}
+          />
+        </div>
 
         <div className="ps-settings-row">
           <div>
             <div className="ps-settings-label">Font size</div>
-            <div className="ps-settings-desc">Base UI font size in pixels.</div>
+            <div className="ps-settings-desc">Body text size in the writing column.</div>
           </div>
           <Select
             value={String(s.fontSize)}
             onChange={(e) => set({ fontSize: Number(e.target.value) })}
-            options={[13, 14, 15, 16, 17, 18].map((n) => ({ value: String(n), label: `${n}px` }))}
+            options={[14, 15, 16, 17, 18, 19, 20, 21, 22].map((n) => ({ value: String(n), label: `${n}px` }))}
+          />
+        </div>
+
+        <div className="ps-settings-row">
+          <div>
+            <div className="ps-settings-label">Line spacing</div>
+            <div className="ps-settings-desc">Leading between body lines.</div>
+          </div>
+          <Select
+            value={String(s.leading)}
+            onChange={(e) => set({ leading: Number(e.target.value) })}
+            options={[1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0].map((n) => ({ value: String(n), label: n.toFixed(1) }))}
+          />
+        </div>
+
+        <div className="ps-settings-row">
+          <div>
+            <div className="ps-settings-label">Column width</div>
+            <div className="ps-settings-desc">Max width of the writing column.</div>
+          </div>
+          <Select
+            value={String(s.measure)}
+            onChange={(e) => set({ measure: Number(e.target.value) })}
+            options={[600, 660, 720, 780, 840].map((n) => ({ value: String(n), label: `${n}px` }))}
           />
         </div>
       </div>
@@ -99,6 +139,34 @@ export function Settings() {
               type="checkbox"
               checked={s.autoSave}
               onChange={(e) => set({ autoSave: e.target.checked })}
+            />
+          </label>
+        </div>
+
+        <div className="ps-settings-row">
+          <div>
+            <div className="ps-settings-label">Focus mode</div>
+            <div className="ps-settings-desc">Dim everything but the block under the cursor. Toggle with F2.</div>
+          </div>
+          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={s.focusMode}
+              onChange={(e) => set({ focusMode: e.target.checked })}
+            />
+          </label>
+        </div>
+
+        <div className="ps-settings-row">
+          <div>
+            <div className="ps-settings-label">Typewriter mode</div>
+            <div className="ps-settings-desc">Keep the active block centered as you type. Toggle with ⌘⇧T.</div>
+          </div>
+          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={s.typewriterMode}
+              onChange={(e) => set({ typewriterMode: e.target.checked })}
             />
           </label>
         </div>

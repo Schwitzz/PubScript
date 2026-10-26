@@ -118,6 +118,41 @@ export function createServerClient(opts: ServerClientOptions): StorageAdapter {
       }
     },
 
+    async listEntities(projectId: string, kind?: string): Promise<Entity[]> {
+      const params = new URLSearchParams();
+      if (kind) params.set("kind", kind);
+      const qs = params.toString();
+      const res = await req<{ entities: Entity[] }>(
+        "GET",
+        `/api/projects/${projectId}/entities${qs ? `?${qs}` : ""}`,
+      );
+      return res.entities;
+    },
+
+    async getEntity(projectId: string, kind: string, id: string): Promise<Entity | null> {
+      try {
+        const res = await req<{ entity: Entity }>(
+          "GET",
+          `/api/projects/${projectId}/entities/${kind}/${id}`,
+        );
+        return res.entity;
+      } catch {
+        return null;
+      }
+    },
+
+    async deleteEntity(projectId: string, kind: string, id: string): Promise<void> {
+      await req("DELETE", `/api/projects/${projectId}/entities/${kind}/${id}`);
+    },
+
+    async searchEntities(projectId: string, q: string): Promise<Entity[]> {
+      const res = await req<{ entities: Entity[] }>(
+        "GET",
+        `/api/projects/${projectId}/entities?q=${encodeURIComponent(q)}`,
+      );
+      return res.entities;
+    },
+
     async saveBoard(b: Board): Promise<void> {
       await req("POST", `/api/projects/${b.projectId}/boards`, {
         id: b.id,

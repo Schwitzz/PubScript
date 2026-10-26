@@ -126,6 +126,115 @@ body {
   line-height: var(--ps-font-leading, 1.75);
 }
 
+/* ---- Writing surface: toolbar, focus/typewriter modes ---- */
+.ps-writing {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.ps-writing-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--ps-border);
+  background: var(--ps-surface);
+  flex: none;
+}
+.ps-chapter-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ps-chapter-select-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ps-text-muted);
+}
+.ps-chapter-select select {
+  padding: 6px 10px;
+  border: 1px solid var(--ps-border);
+  border-radius: 8px;
+  background: var(--ps-canvas);
+  color: var(--ps-text);
+  font-size: 13px;
+  font-family: inherit;
+}
+.ps-toolbar-group {
+  display: flex;
+  gap: 4px;
+}
+.ps-tool {
+  padding: 5px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ps-text-muted);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.ps-tool:hover {
+  color: var(--ps-text);
+  background: var(--ps-canvas);
+}
+.ps-tool.is-active {
+  color: var(--ps-text);
+  border-color: var(--ps-accent);
+  background: color-mix(in srgb, var(--ps-accent) 12%, transparent);
+}
+.ps-autosave-indicator {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--ps-text-muted);
+}
+.ps-autosave-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ps-text-muted);
+}
+.ps-autosave-indicator[data-status="saving"] .ps-autosave-dot {
+  background: #d9a441;
+}
+.ps-autosave-indicator[data-status="dirty"] .ps-autosave-dot {
+  background: #d96c4b;
+}
+.ps-autosave-indicator[data-status="saved"] .ps-autosave-dot {
+  background: #4f9d69;
+}
+
+/* Focus mode: dim the whole document, then restore the block under the cursor. */
+.ps-editor-focus .ps-editor-content {
+  opacity: 0.22;
+  transition: opacity 0.15s ease;
+}
+.ps-editor-focus .ps-editor-content .ps-focus-active,
+.ps-editor-focus .ps-editor-content .ps-focus-active * {
+  opacity: 1;
+  transition: opacity 0.05s ease;
+}
+
+.ps-writing-status {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 6px 16px;
+  border-top: 1px solid var(--ps-border);
+  background: var(--ps-surface);
+  color: var(--ps-text-muted);
+  font-size: 12px;
+  flex: none;
+}
+.ps-writing-status-note {
+  margin-left: auto;
+  color: var(--ps-text);
+}
+
 /* ---- Sidebar nav ---- */
 .ps-logo {
   font-weight: 700;

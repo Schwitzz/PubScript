@@ -4,6 +4,7 @@ import { BrowserRouter } from "react-router-dom";
 import App from "./App.js";
 import "@pubscript/editor/styles";
 import "./styles/writing.css";
+import "./styles/entities.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -44,6 +44,10 @@ export { serializeToMarkdown, parseMarkdown, markdownInputRules, markdownPasteRu
 
 export { throttle, createIdleDetector } from "./perf.js";
 
+export { MentionAutocomplete, mentionPickerState, findMentionTrigger } from "./mention.js";
+export type { MentionEntity, MentionProvider, MentionPickerState } from "./mention.js";
+export { MentionPicker } from "./nodes/MentionPicker.js";
+
 // Re-export the TipTap render surface and editor type so consumers of the
 // package never import TipTap directly.
 export { EditorContent } from "@tiptap/react";

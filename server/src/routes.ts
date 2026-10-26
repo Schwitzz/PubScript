@@ -15,6 +15,7 @@ import {
   toAISession,
   toEntity,
   entityToRow,
+  entitySearchText,
   wordCount,
   type ProjectRow,
   type ShareRow,
@@ -58,7 +59,7 @@ const entityCreate = z.object({
   bio: z.string().optional(),
   appearance: z.string().optional(),
   voice: z.string().optional(),
-  relationships: z.string().optional(),
+  relationships: z.array(z.any()).optional(),
   arc: z.string().optional(),
   status: z.enum(["active", "archived"]).optional(),
   tags: z.array(z.string()).optional(),
@@ -315,7 +316,7 @@ export function registerRoutes(app: FastifyInstance): void {
   // ---------- Entities (characters / world / notes) ----------
   app.get("/api/projects/:id/entities", async (req) => {
     const { id } = req.params as { id: string };
-    const { kind } = req.query as { kind?: string };
+    const { kind, q } = req.query as { kind?: string; q?: string };
     requireProjectAccess(app, req, id);
     let rows: EntityRow[];
     if (kind) {
@@ -323,7 +324,12 @@ export function registerRoutes(app: FastifyInstance): void {
     } else {
       rows = db.prepare("SELECT * FROM entities WHERE project_id = ?").all(id) as EntityRow[];
     }
-    return { entities: rows.map(toEntity) };
+    let entities = rows.map(toEntity);
+    if (q) {
+      const needle = q.toLowerCase();
+      entities = entities.filter((e) => entitySearchText(e).toLowerCase().includes(needle));
+    }
+    return { entities };
   });
 
   app.post("/api/projects/:id/entities", async (req) => {
@@ -337,7 +343,7 @@ export function registerRoutes(app: FastifyInstance): void {
     if (body.kind === "character") {
       entity = {
         id: eid, projectId: id, name: body.name ?? "", role: body.role ?? "", bio: body.bio ?? "",
-        appearance: body.appearance ?? "", voice: body.voice ?? "", relationships: body.relationships ?? "",
+        appearance: body.appearance ?? "", voice: body.voice ?? "", relationships: body.relationships ?? [],
         arc: body.arc ?? "", status: body.status ?? "active", tags: body.tags ?? [],
       };
     } else if (body.kind === "world") {
@@ -374,7 +380,7 @@ export function registerRoutes(app: FastifyInstance): void {
     if (kind === "character") {
       entity = {
         id, projectId, name: body.name ?? existing.name, role: body.role ?? "", bio: body.bio ?? "",
-        appearance: body.appearance ?? "", voice: body.voice ?? "", relationships: body.relationships ?? "",
+        appearance: body.appearance ?? "", voice: body.voice ?? "", relationships: body.relationships ?? [],
         arc: body.arc ?? "", status: body.status ?? "active", tags: body.tags ?? [],
       };
     } else if (kind === "world") {

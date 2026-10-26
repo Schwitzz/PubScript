@@ -13,7 +13,7 @@ import { Admin } from "./routes/Admin.js";
 
 const NAV = [
   { to: "/", label: "Write", icon: "✎", end: true },
-  { to: "/characters", label: "Characters", icon: "👤", end: false },
+  { to: "/characters", label: "Entities", icon: "👥", end: false },
   { to: "/plot", label: "Plot", icon: "🗺", end: false },
   { to: "/whiteboard", label: "Whiteboard", icon: "🧩", end: false },
   { to: "/ai", label: "AI", icon: "✨", end: false },

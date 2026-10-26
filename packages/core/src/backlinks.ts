@@ -82,3 +82,21 @@ export function docHasMentions(doc: ProseMirrorDoc): boolean {
   visit(doc.content ?? []);
   return found;
 }
+
+/**
+ * Compute the backlinks for a single entity across a set of chapters: every
+ * chapter that references it, with the node paths where it appears.
+ */
+export function backlinksForEntity(
+  chapters: Array<{ id: string; title: string; doc: ProseMirrorDoc }>,
+  entityId: string,
+): Backlink[] {
+  const links: Backlink[] = [];
+  for (const ch of chapters) {
+    const paths = findMentionsInDoc(ch.doc, new Set([entityId]), new Set());
+    if (paths.length > 0) {
+      links.push({ chapterId: ch.id, title: ch.title, paths });
+    }
+  }
+  return links;
+}

@@ -29,6 +29,16 @@ function mockAdapter(): StorageAdapter & { saved: DocumentRef[] } {
       return null;
     },
     async saveEntity() {},
+    async listEntities() {
+      return [];
+    },
+    async getEntity() {
+      return null;
+    },
+    async deleteEntity() {},
+    async searchEntities() {
+      return [];
+    },
     async saveBoard() {},
     async saveAISession() {},
     async saveDocument(doc: DocumentRef) {

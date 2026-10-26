@@ -130,6 +130,10 @@ export type RelationshipKind =
   | "ally"
   | "rival"
   | "family"
+  | "sibling"
+  | "friend"
+  | "spouse"
+  | "partner"
   | "mentor"
   | "romantic"
   | "custom";
@@ -141,7 +145,7 @@ export interface WorldItem {
   projectId: string;
   kind: WorldItemKind;
   name: string;
-  fields: Record<string, string>;
+  fields: Record<string, string | string[]>;
 }
 
 export type BeatTemplate =

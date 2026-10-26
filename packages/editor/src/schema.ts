@@ -23,6 +23,7 @@ import SceneBreakNode from "./nodes/SceneBreak.js";
 import FootnoteInline from "./nodes/FootnoteInline.js";
 import FootnoteArea from "./nodes/FootnoteArea.js";
 import CharacterMention from "./nodes/CharacterMention.js";
+import { MentionAutocomplete } from "./mention.js";
 
 import {
   SCENE_BREAK,
@@ -49,6 +50,7 @@ export const pubScriptExtensions = [
   FootnoteInline,
   FootnoteArea,
   CharacterMention,
+  MentionAutocomplete,
 ];
 
 /**

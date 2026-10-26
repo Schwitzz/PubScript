@@ -14,10 +14,12 @@ import {
   type AutosaveState,
   type Chapter,
   type DocumentRef,
+  type Entity,
   type ProjectMeta,
   type StorageAdapter,
 } from "@pubscript/core";
 import { storageLocal } from "@pubscript/core/local";
+import { createUlid } from "@pubscript/core";
 import { create } from "zustand";
 import { seedDemoProject } from "./seed.js";
 
@@ -31,6 +33,10 @@ interface ProjectStore {
   error: string | null;
   autosave: AutosaveState;
 
+  // --- entities (Chunk #4) ---
+  entities: Entity[];
+  entitiesLoaded: boolean;
+
   // --- actions ---
   /** Load the project (seed a demo if empty) and select the first chapter. */
   init: () => Promise<void>;
@@ -40,9 +46,44 @@ interface ProjectStore {
   scheduleSave: (ref: DocumentRef) => void;
   /** Flush any pending save immediately (beforeunload / chapter switch). */
   flushAutosave: () => void;
+
+  // --- entity actions ---
+  /** Load all entities for the active project, optionally filtered by kind. */
+  loadEntities: (kind?: string) => Promise<void>;
+  /** Create a new entity of the given kind ("character" | "world" | "note"). */
+  createEntity: (kind: string) => Promise<Entity>;
+  /** Persist an updated entity. */
+  updateEntity: (entity: Entity) => Promise<void>;
+  /** Delete an entity by id. */
+  deleteEntity: (id: string) => Promise<void>;
 }
 
-export const useProjectStore = create<ProjectStore>((set) => {
+/** Build a blank entity of the given kind for the active project. */
+function emptyEntity(kind: string, projectId: string): Entity {
+  const id = createUlid();
+  if (kind === "character") {
+    return {
+      id,
+      projectId,
+      name: "",
+      role: "",
+      bio: "",
+      appearance: "",
+      voice: "",
+      relationships: [],
+      arc: "",
+      status: "active",
+      tags: [],
+    };
+  }
+  if (kind === "note") {
+    return { id, projectId, body: "", pinned: false, tags: [] };
+  }
+  // world
+  return { id, projectId, kind: "location", name: "", fields: {} };
+}
+
+export const useProjectStore = create<ProjectStore>((set, get) => {
   let autosave: ReturnType<typeof createAutosave> | null = null;
 
   return {
@@ -53,6 +94,8 @@ export const useProjectStore = create<ProjectStore>((set) => {
     status: "idle",
     error: null,
     autosave: { dirty: false, saving: false, lastSavedAt: null, status: "saved" },
+    entities: [],
+    entitiesLoaded: false,
 
     init: async () => {
       set({ status: "loading", error: null });
@@ -76,6 +119,9 @@ export const useProjectStore = create<ProjectStore>((set) => {
 
         const activeChapterId = chapters.length > 0 ? chapters[0]!.id : null;
         set({ adapter, project, chapters, activeChapterId, status: "ready" });
+
+        // Load entities for the entity engine.
+        await get().loadEntities();
       } catch (e) {
         set({ error: e instanceof Error ? e.message : String(e), status: "ready" });
       }
@@ -99,6 +145,44 @@ export const useProjectStore = create<ProjectStore>((set) => {
       if (autosave) {
         void autosave.flush();
       }
+    },
+
+    loadEntities: async (kind) => {
+      const { adapter, project } = get();
+      if (!adapter || !project) return;
+      const entities = await adapter.listEntities(project.id, kind);
+      set({ entities, entitiesLoaded: true });
+    },
+
+    createEntity: async (kind) => {
+      const { adapter, project } = get();
+      if (!adapter || !project) throw new Error("No active project.");
+      const entity = emptyEntity(kind, project.id);
+      await adapter.saveEntity(entity);
+      set((state) => ({ entities: [...state.entities, entity] }));
+      return entity;
+    },
+
+    updateEntity: async (entity) => {
+      const { adapter } = get();
+      if (!adapter) throw new Error("No storage adapter.");
+      await adapter.saveEntity(entity);
+      set((state) => ({
+        entities: state.entities.map((e) => (e.id === entity.id ? entity : e)),
+      }));
+    },
+
+    deleteEntity: async (id) => {
+      const { adapter, project } = get();
+      if (!adapter || !project) throw new Error("No active project.");
+      const entity = get().entities.find((e) => e.id === id);
+      if (entity) {
+        const kind = "fields" in entity ? "world" : "body" in entity ? "note" : "character";
+        await adapter.deleteEntity(project.id, kind, id);
+      }
+      set((state) => ({
+        entities: state.entities.filter((e) => e.id !== id),
+      }));
     },
   };
 });

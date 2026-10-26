@@ -12,4 +12,6 @@ export * from "./schema.js";
 export * from "./schemas.js";
 export * from "./autosave.js";
 export * from "./backlinks.js";
+export * from "./fuzzy.js";
+export * from "./consistency.js";
 export * from "./storage-server.js";

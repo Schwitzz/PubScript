@@ -183,7 +183,7 @@ export function toEntity(r: EntityRow): Entity {
       bio: f.bio ?? "",
       appearance: f.appearance ?? "",
       voice: f.voice ?? "",
-      relationships: f.relationships ?? "",
+      relationships: typeof f.relationships === "string" ? JSON.parse(f.relationships) : (f.relationships ?? []),
       arc: f.arc ?? "",
       status: f.status ?? "active",
       tags: f.tags ?? [],
@@ -251,6 +251,21 @@ export function entityToRow(e: Entity): Omit<EntityRow, "created_at" | "updated_
 }
 
 // ---- helpers ----
+/** Concatenate every human-readable field of an entity into one searchable string. */
+export function entitySearchText(e: Entity): string {
+  if ("fields" in e) {
+    const parts = [e.name, e.kind];
+    for (const v of Object.values(e.fields)) if (typeof v === "string") parts.push(v);
+    return parts.join(" ");
+  }
+  if ("body" in e) {
+    return [e.body, ...e.tags].join(" ");
+  }
+  const c = e as Character;
+  const relText = (c.relationships ?? []).map((r) => `${r.targetId} ${r.kind} ${r.note}`).join(" ");
+  return [c.name, c.role, c.bio, c.appearance, c.voice, relText, c.arc, c.status, ...c.tags].join(" ");
+}
+
 /** Count words in a ProseMirror doc (text nodes only). */
 export function wordCount(doc: unknown): number {
   let count = 0;

@@ -7,10 +7,14 @@
  *   - debounces every edit through the storage adapter via `scheduleSave`,
  *   - shows word count, scene count, and an autosave indicator.
  */
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { EditorContent, usePubScriptEditor, type Editor, SCENE_BREAK } from "@pubscript/editor";
 import type { DocumentRef, AutosaveState } from "@pubscript/core";
 import { useProjectStore } from "../store/project-store.js";
+import { useSettings } from "../store/settings.js";
+
+/** Block-level tags that can contain the cursor and be highlighted in focus mode. */
+const BLOCK_TAGS = new Set(["P", "H1", "H2", "H3", "BLOCKQUOTE", "PRE", "LI", "DIV"]);
 
 /** Count words in the editor document. */
 function countWords(editor: Editor | null): number {
@@ -53,6 +57,12 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
   const flushAutosave = useProjectStore((s) => s.flushAutosave);
   const autosave = useProjectStore((s) => s.autosave);
 
+  const focusMode = useSettings((st) => st.focusMode);
+  const typewriterMode = useSettings((st) => st.typewriterMode);
+  const setSettings = useSettings((st) => st.set);
+
+  const editorDomRef = useRef<HTMLDivElement | null>(null);
+
   const chapter = chapters.find((c) => c.id === activeChapterId) ?? null;
   const projectId = project?.id ?? null;
 
@@ -82,6 +92,75 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
     editor.commands.setContent(chapter.doc, { emitUpdate: false });
     editor.commands.focus();
   }, [editor, chapter?.id]);
+
+  // Focus mode: dim every block except the one holding the cursor. Typewriter
+  // mode: keep the active block vertically centered as the user types.
+  useEffect(() => {
+    if (!editor) return;
+    const editorDom = editorDomRef.current;
+    if (!editorDom) return;
+
+    const activeBlock = (): HTMLElement | null => {
+      const $from = editor.state.selection.$from;
+      const dom = editor.view.nodeDOM($from.pos) as HTMLElement | null;
+      let el: HTMLElement | null = dom;
+      while (el && editorDom.contains(el)) {
+        if (BLOCK_TAGS.has(el.tagName)) return el;
+        el = el.parentElement;
+      }
+      return null;
+    };
+
+    if (focusMode) {
+      const apply = () => {
+        const block = activeBlock();
+        const blocks = editorDom.querySelectorAll<HTMLElement>("p, h1, h2, h3, blockquote, pre, li, div");
+        blocks.forEach((b) => b.classList.toggle("ps-focus-active", b === block));
+      };
+      editor.on("selectionUpdate", apply);
+      editor.on("update", apply);
+      apply();
+      return () => {
+        editor.off("selectionUpdate", apply);
+        editor.off("update", apply);
+      };
+    }
+
+    if (typewriterMode) {
+      const scroll = () => {
+        const block = activeBlock();
+        block?.scrollIntoView({ block: "center" });
+      };
+      editor.on("selectionUpdate", scroll);
+      editor.on("update", scroll);
+      scroll();
+      return () => {
+        editor.off("selectionUpdate", scroll);
+        editor.off("update", scroll);
+      };
+    }
+
+    return undefined;
+  }, [editor, focusMode, typewriterMode]);
+
+  // Keyboard shortcuts: F2 toggles focus mode, Ctrl/Cmd+Shift+T toggles
+  // typewriter mode. Only active while editing inside the writing surface.
+  useEffect(() => {
+    const dom = editorDomRef.current;
+    if (!dom) return;
+    const onKey = (e: KeyboardEvent) => {
+      const isMod = e.metaKey || e.ctrlKey;
+      if (e.key === "F2") {
+        e.preventDefault();
+        setSettings({ focusMode: !focusMode });
+      } else if (isMod && (e.key === "t" || e.key === "T") && e.shiftKey) {
+        e.preventDefault();
+        setSettings({ typewriterMode: !typewriterMode });
+      }
+    };
+    dom.addEventListener("keydown", onKey);
+    return () => dom.removeEventListener("keydown", onKey);
+  }, [editorDomRef, focusMode, typewriterMode, setSettings]);
 
   // Flush pending edits when the user closes or navigates away.
   useEffect(() => {
@@ -120,14 +199,36 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
             ))}
           </select>
         </label>
+
+        <div className="ps-toolbar-group">
+          <button
+            type="button"
+            className={`ps-tool${focusMode ? " is-active" : ""}`}
+            title="Focus mode (F2)"
+            aria-pressed={focusMode}
+            onClick={() => setSettings({ focusMode: !focusMode })}
+          >
+            Focus
+          </button>
+          <button
+            type="button"
+            className={`ps-tool${typewriterMode ? " is-active" : ""}`}
+            title="Typewriter mode (⌘⇧T)"
+            aria-pressed={typewriterMode}
+            onClick={() => setSettings({ typewriterMode: !typewriterMode })}
+          >
+            Typewriter
+          </button>
+        </div>
+
         <div className="ps-autosave-indicator" data-status={autosave.saving ? "saving" : autosave.dirty ? "dirty" : "saved"}>
           <span className="ps-autosave-dot" />
           <span>{autosaveLabel(autosave)}</span>
         </div>
       </div>
 
-      <div className="ps-content ps-editor-writing">
-        <div className="ps-editor">
+      <div className={`ps-content ps-editor-writing${focusMode ? " ps-editor-focus" : ""}`}>
+        <div className="ps-editor" ref={editorDomRef}>
           <EditorContent editor={editor} />
         </div>
       </div>

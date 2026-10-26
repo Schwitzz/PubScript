@@ -13,6 +13,7 @@ import type {
 import type { StorageAdapter } from "./storage.js";
 import { createUlid } from "./ids.js";
 import { nowIso } from "./time.js";
+import { fuzzySort } from "./fuzzy.js";
 
 interface EntityRec {
   key: string;
@@ -48,6 +49,35 @@ const entityKey = (projectId: string, kind: string, id: string): string =>
   `${projectId}|${kind}|${id}`;
 const kindOf = (e: Entity): string =>
   "fields" in e ? "world" : "body" in e ? "note" : "character";
+
+/**
+ * Concatenate every human-readable field of an entity into a single searchable
+ * string (name + field values). Used by the fuzzy search index.
+ */
+function entitySearchText(e: Entity): string {
+  if ("fields" in e) {
+    // WorldItem
+    const parts = [e.name, e.kind];
+    for (const v of Object.values(e.fields)) if (typeof v === "string") parts.push(v);
+    return parts.join(" ");
+  }
+  if ("body" in e) {
+    // Note
+    return [e.body, ...e.tags].join(" ");
+  }
+  // Character
+  return [
+    e.name,
+    e.role,
+    e.bio,
+    e.appearance,
+    e.voice,
+    e.relationships,
+    e.arc,
+    e.status,
+    ...e.tags,
+  ].join(" ");
+}
 
 /**
  * The local (offline-first) `StorageAdapter`, backed by IndexedDB via Dexie.
@@ -134,6 +164,30 @@ export const storageLocal: StorageAdapter = {
   async saveEntity(e: Entity): Promise<void> {
     const kind = kindOf(e);
     await db.entities.put({ key: entityKey(e.projectId, kind, e.id), projectId: e.projectId, kind, data: e });
+  },
+
+  async listEntities(projectId: string, kind?: string): Promise<Entity[]> {
+    const rows = await db.entities
+      .where("projectId")
+      .equals(projectId)
+      .toArray();
+    const filtered = kind ? rows.filter((r) => r.kind === kind) : rows;
+    return filtered.map((r) => r.data);
+  },
+
+  async getEntity(projectId: string, kind: string, id: string): Promise<Entity | null> {
+    const row = await db.entities.get(entityKey(projectId, kind, id));
+    return row ? row.data : null;
+  },
+
+  async deleteEntity(projectId: string, kind: string, id: string): Promise<void> {
+    await db.entities.delete(entityKey(projectId, kind, id));
+  },
+
+  async searchEntities(projectId: string, q: string): Promise<Entity[]> {
+    const all = await this.listEntities(projectId);
+    if (!q) return all;
+    return fuzzySort(all, q, entitySearchText);
   },
 
   async saveBoard(b: Board): Promise<void> {

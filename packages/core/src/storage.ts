@@ -40,6 +40,18 @@ export interface StorageAdapter {
   saveDocument(doc: DocumentRef): Promise<void>;
   getChapter(id: string): Promise<Chapter | null>;
   saveEntity(e: Entity): Promise<void>;
+  /**
+   * List entities for a project, optionally filtered by kind ("character" |
+   * "world" | "note"). Returns every entity when `kind` is omitted.
+   */
+  listEntities(projectId: string, kind?: string): Promise<Entity[]>;
+  getEntity(projectId: string, kind: string, id: string): Promise<Entity | null>;
+  deleteEntity(projectId: string, kind: string, id: string): Promise<void>;
+  /**
+   * Fuzzy search across an entity's name and field values. Returns matches
+   * ordered best-first; empty `q` returns all entities for the project.
+   */
+  searchEntities(projectId: string, q: string): Promise<Entity[]>;
   saveBoard(b: Board): Promise<void>;
   saveAISession(s: AISession): Promise<void>;
 
