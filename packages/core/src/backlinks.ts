@@ -55,6 +55,13 @@ export function collectMentionedEntityIds(
   return ids;
 }
 
+/** Collect the set of entity IDs mentioned in a single document. */
+export function collectMentionsInDoc(doc: ProseMirrorDoc): Set<string> {
+  const ids = new Set<string>();
+  walkForIds(doc, (entityId) => ids.add(entityId));
+  return ids;
+}
+
 function walkForIds(doc: ProseMirrorDoc, onId: (id: string) => void): void {
   const visit = (content: unknown[]) => {
     for (const node of content as Record<string, unknown>[]) {

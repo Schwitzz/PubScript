@@ -71,7 +71,7 @@ export function EntityEditor({
       <div className="ps-entity-editor-body">
         {isCharacterDraft ? (
           <>
-            <EntityFields entity={draft} onChange={patch} />
+            <EntityFields entity={draft} onChange={patch} entities={entities} />
             <div className="ps-relationship-section">
               <h3>Relationships</h3>
               <RelationshipEditor
@@ -85,7 +85,7 @@ export function EntityEditor({
             </div>
           </>
         ) : (
-          <EntityFields entity={draft} onChange={patch} />
+          <EntityFields entity={draft} onChange={patch} entities={entities} />
         )}
       </div>
 

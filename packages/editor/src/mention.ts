@@ -103,7 +103,7 @@ export const MentionAutocomplete = Extension.create({
           const nodeType = schema.nodes[CHARACTER_MENTION];
           if (!nodeType) return false;
 
-          const mention = nodeType.create({ id, label });
+          const mention = nodeType.create({ entityId: id, label });
           const tr = state.tr.deleteRange(atPos, from).insert(atPos, mention);
           editor.view.dispatch(tr);
           return true;

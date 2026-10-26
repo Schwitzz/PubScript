@@ -3,7 +3,7 @@ import { CHARACTER_MENTION, colorAttribute } from "../constants.js";
 
 /**
  * Character mention — an inline atom linking to a character entity.
- * Attributes: `id` (character id) and `label` (display name). Inline in HTML
+ * Attributes: `entityId` (character id) and `label` (display name). Inline in HTML
  * as `<span class="mention mention-character" data-id="...">@Name</span>`.
  */
 export const CharacterMention = Node.create({
@@ -14,11 +14,11 @@ export const CharacterMention = Node.create({
 
   addAttributes() {
     return {
-      id: {
+      entityId: {
         default: null,
         isRequired: true,
         parseHTML: (element) => element.getAttribute("data-id"),
-        renderHTML: (attributes) => ({ "data-id": attributes.id }),
+        renderHTML: (attributes) => ({ "data-id": attributes.entityId }),
       },
       label: {
         default: "",
@@ -36,9 +36,9 @@ export const CharacterMention = Node.create({
   renderHTML({ node }) {
     return [
       "span",
-      { class: "mention mention-character", "data-id": node.attrs.id, "data-label": node.attrs.label },
+      { class: "mention mention-character", "data-id": node.attrs.entityId, "data-label": node.attrs.label },
       "@",
-      node.attrs.label ?? node.attrs.id,
+      node.attrs.label ?? node.attrs.entityId,
     ];
   },
 });

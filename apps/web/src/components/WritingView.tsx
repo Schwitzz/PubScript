@@ -8,10 +8,13 @@
  *   - shows word count, scene count, and an autosave indicator.
  */
 import { useEffect, useRef } from "react";
+import { useNavigate } from "react-router-dom";
 import { EditorContent, usePubScriptEditor, type Editor, SCENE_BREAK } from "@pubscript/editor";
 import type { DocumentRef, AutosaveState } from "@pubscript/core";
 import { useProjectStore } from "../store/project-store.js";
 import { useSettings } from "../store/settings.js";
+import { ContextRail } from "../features/entities/ContextRail.js";
+import { MentionPopover } from "../features/entities/MentionPopover.js";
 
 /** Block-level tags that can contain the cursor and be highlighted in focus mode. */
 const BLOCK_TAGS = new Set(["P", "H1", "H2", "H3", "BLOCKQUOTE", "PRE", "LI", "DIV"]);
@@ -49,6 +52,7 @@ interface WritingViewProps {
 }
 
 export function WritingView({ onChapterChange }: WritingViewProps) {
+  const navigate = useNavigate();
   const project = useProjectStore((s) => s.project);
   const chapters = useProjectStore((s) => s.chapters);
   const activeChapterId = useProjectStore((s) => s.activeChapterId);
@@ -56,6 +60,7 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
   const scheduleSave = useProjectStore((s) => s.scheduleSave);
   const flushAutosave = useProjectStore((s) => s.flushAutosave);
   const autosave = useProjectStore((s) => s.autosave);
+  const entities = useProjectStore((s) => s.entities);
 
   const focusMode = useSettings((st) => st.focusMode);
   const typewriterMode = useSettings((st) => st.typewriterMode);
@@ -230,7 +235,17 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
       <div className={`ps-content ps-editor-writing${focusMode ? " ps-editor-focus" : ""}`}>
         <div className="ps-editor" ref={editorDomRef}>
           <EditorContent editor={editor} />
+          <MentionPopover
+            entities={entities}
+            containerRef={editorDomRef}
+            onOpen={(id) => navigate(`/characters?entity=${encodeURIComponent(id)}`)}
+          />
         </div>
+        <ContextRail
+          chapter={chapter}
+          entities={entities}
+          onOpenEntity={(id) => navigate(`/characters?entity=${encodeURIComponent(id)}`)}
+        />
       </div>
 
       <div className="ps-writing-status">

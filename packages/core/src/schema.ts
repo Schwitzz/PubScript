@@ -29,11 +29,12 @@ export const ENTITY_FIELDS: Record<string, EntityKindDef> = {
     fields: [
       { key: "name", label: "Name", type: "text" },
       { key: "role", label: "Role", type: "select", options: ["protagonist", "antagonist", "supporting", "minor", "narrator"] },
+      { key: "status", label: "Status", type: "select", options: ["active", "inactive", "dead", "unseen"] },
+      { key: "home", label: "Home", type: "link", hint: "linked location" },
       { key: "bio", label: "Bio", type: "textarea" },
       { key: "appearance", label: "Appearance", type: "textarea" },
       { key: "voice", label: "Voice", type: "textarea" },
       { key: "arc", label: "Arc", type: "textarea" },
-      { key: "status", label: "Status", type: "select", options: ["active", "inactive", "dead", "unseen"] },
       { key: "tags", label: "Tags", type: "list" },
     ],
   },
