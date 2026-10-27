@@ -29,7 +29,14 @@ export function Topbar({ onOpenPalette, onOpenExport }: TopbarProps) {
 
   return (
     <header className="ps-topbar">
-      <h1 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>{title}</h1>
+      <img
+        src="/logo-mark.svg"
+        alt="PubScript"
+        className="ps-topbar-logo"
+        style={{ height: 26, width: "auto", marginRight: 12, display: "inline-block", verticalAlign: "middle" }}
+      />
+
+      <h1 style={{ margin: 0, fontSize: 15, fontWeight: 600, display: "inline-flex", verticalAlign: "middle" }}>{title}</h1>
 
       {autoSave && <Badge variant="success">✓ autosave on</Badge>}
 

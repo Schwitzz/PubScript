@@ -113,6 +113,16 @@ body {
   border-bottom: 1px solid var(--ps-border);
   background: var(--ps-surface);
 }
+.ps-topbar-logo {
+  height: 26px;
+  width: auto;
+  border-radius: 6px;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.ps-topbar-logo:hover {
+  transform: scale(1.05);
+  opacity: 0.9;
+}
 .ps-main {
   grid-area: main;
   overflow: auto;
