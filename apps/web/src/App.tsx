@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Routes, Route } from "react-router-dom";
-import { Sidebar, Topbar, CommandPalette } from "./components/index.js";
+import { Sidebar, Topbar, CommandPalette, SplashScreen } from "./components/index.js";
 import { ExportDialog } from "./features/export/ExportDialog.js";
 import { ToastViewport } from "@pubscript/ui";
 import Write from "./routes/Write.js";
@@ -42,6 +42,7 @@ export default function App() {
 
   return (
     <div className="ps-app">
+      <SplashScreen />
       <Sidebar nav={NAV} />
       <Topbar onOpenPalette={() => setPaletteOpen(true)} onOpenExport={() => setExportOpen(true)} />
       <main className="ps-main">
