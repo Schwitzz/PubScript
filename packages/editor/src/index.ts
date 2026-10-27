@@ -44,6 +44,24 @@ export { serializeToMarkdown, parseMarkdown, markdownInputRules, markdownPasteRu
 
 export { throttle, createIdleDetector } from "./perf.js";
 
+export {
+  CheckService,
+  buildCheckDecorations,
+} from "./decorations/index.js";
+export type {
+  CheckServiceOptions,
+  CheckResult,
+  CheckCounts,
+  CheckedIssue,
+  BlockIssues,
+} from "./decorations/index.js";
+
+export { HunspellSpellEngine } from "./spell/hunspell-engine.js";
+export type { SpellEngine, SpellError } from "./spell/spell.js";
+
+export { LanguageToolEngine } from "./grammar/languagetool.js";
+export type { GrammarEngine, GrammarError } from "./grammar/grammar.js";
+
 export { MentionAutocomplete, mentionPickerState, findMentionTrigger } from "./mention.js";
 export type { MentionEntity, MentionProvider, MentionPickerState } from "./mention.js";
 export { MentionPicker } from "./nodes/MentionPicker.js";
