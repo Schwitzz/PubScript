@@ -8,9 +8,11 @@
  */
 import {
   createUlid,
+  createPlotBeat,
   type Board,
   type Character,
   type Note,
+  type PlotBeat,
   type ProseMirrorDoc,
   type WorldItem,
   type StorageAdapter,
@@ -230,6 +232,36 @@ const BOARD: Board = {
 };
 
 /**
+ * Plot beats for the demo project, spread across three acts. These seed the
+ * Plot board and the derived Timeline. See CHUNK #5 step 1.
+ */
+const PLOT_BEATS: PlotBeat[] = [
+  // Act I — Setup
+  createPlotBeat("beat-1", "", "Mara leaves the mainland", 1, "setup", 0,
+    "Mara Vell arrives at the Glass Harbor by ferry before dawn. The light has turned the sea the color of a bruised plum."),
+  createPlotBeat("beat-2", "", "The light is failing", 1, "conflict", 1,
+    "Three nights without the lighthouse. The fish are turning away; Tomas Reed carries the grief of four ships lost."),
+  createPlotBeat("beat-3", "", "Old Fen warns her", 1, "note", 2,
+    "The hermit who has seen four ships lost grins at the wrong moments and speaks in warnings."),
+  // Act II — Confrontation
+  createPlotBeat("beat-4", "", "The storm arrives", 2, "conflict", 0,
+    "The storm comes without warning. Mara climbs the one hundred and fourteen steps to the seized lamp."),
+  createPlotBeat("beat-5", "", "Mara frees the beam", 2, "turn", 1,
+    "Working through the small hours, she coax the gears until the great beam throws its light across the black water."),
+  createPlotBeat("beat-6", "", "The secret of the glass", 2, "turn", 2,
+    "Old Fen reveals the light is not made but mined — shards of living glass drawn from the deep, kindled only by a keeper."),
+  createPlotBeat("beat-7", "", "The shard answers", 2, "climax", 3,
+    "Mara finds a warm shard of glass in the wrack that holds a light not her own — the glass answers when she speaks."),
+  // Act III — Resolution
+  createPlotBeat("beat-8", "", "Elias's inheritance", 3, "setup", 0,
+    "She understands why the old keeper never waved or left: some duties are inherited, like the tide. Her father drowned keeping the light."),
+  createPlotBeat("beat-9", "", "Tomas offers to teach", 3, "turn", 1,
+    "Tomas Reed finds Mara at the lamp and offers to teach her. No one has ever wanted the light before."),
+  createPlotBeat("beat-10", "", "Mara chooses the light", 3, "resolution", 2,
+    "Mara looks out at the quay and the little lights of the town, and says 'I want it.' The light answers for her."),
+];
+
+/**
  * Seed the adapter with the demo project if it has no projects yet.
  * Returns the created project id.
  */
@@ -259,6 +291,10 @@ export async function seedDemoProject(adapter: StorageAdapter): Promise<string> 
   await adapter.saveEntity({ ...LIGHTHOUSE, projectId: project.id });
   await adapter.saveEntity({ ...ARRIVAL_NOTE, projectId: project.id });
   await adapter.saveBoard({ ...BOARD, projectId: project.id });
+
+  for (const beat of PLOT_BEATS) {
+    await adapter.savePlotBeat({ ...beat, projectId: project.id });
+  }
 
   return project.id;
 }

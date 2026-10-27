@@ -12,6 +12,7 @@ import {
   toBook,
   toChapter,
   toBoard,
+  toPlotBeat,
   toAISession,
   toEntity,
   entityToRow,
@@ -23,6 +24,7 @@ import {
   type ChapterRow,
   type EntityRow,
   type BoardRow,
+  type PlotBeatRow,
   type AISessionRow,
 } from "./mapping.js";
 
@@ -74,6 +76,17 @@ const boardCreate = z.object({
 const boardPatch = z.object({
   nodes: z.array(z.any()).optional(),
   edges: z.array(z.any()).optional(),
+});
+const beatCreate = z.object({
+  id: z.string().optional(),
+  title: z.string().default(""),
+  body: z.string().default(""),
+  act: z.number().int().min(1).default(1),
+  type: z.enum(["setup", "conflict", "turn", "climax", "resolution", "scene", "note"]).default("note"),
+  order: z.number().int().min(0).default(0),
+  status: z.enum(["draft", "revised", "locked"]).default("draft"),
+  chapterId: z.string().optional(),
+  entityIds: z.array(z.string()).optional(),
 });
 const aiSessionCreate = z.object({
   id: z.string().optional(),
@@ -456,6 +469,56 @@ export function registerRoutes(app: FastifyInstance): void {
     if (!row) throw app.httpErrors.create(404, { error: "not_found" });
     requireProjectAccess(app, req, row.project_id, true);
     db.prepare("DELETE FROM boards WHERE id = ?").run(id);
+    return { ok: true };
+  });
+
+  // ---------- Plot beats ----------
+  app.get("/api/projects/:id/beats", async (req) => {
+    const { id } = req.params as { id: string };
+    requireProjectAccess(app, req, id);
+    const rows = db
+      .prepare("SELECT * FROM plot_beats WHERE project_id = ? ORDER BY act, beat_order, id")
+      .all(id) as PlotBeatRow[];
+    return { beats: rows.map(toPlotBeat) };
+  });
+
+  app.post("/api/projects/:id/beats", async (req) => {
+    const { id } = req.params as { id: string };
+    requireProjectAccess(app, req, id, true);
+    const body = beatCreate.parse(req.body);
+    const bid = body.id ?? ulid();
+    const t = now();
+    db.prepare(`INSERT INTO plot_beats (id, project_id, title, body, act, type, beat_order, status, chapter_id, entity_ids, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(project_id, id) DO UPDATE SET
+                  title = excluded.title, body = excluded.body, act = excluded.act, type = excluded.type,
+                  beat_order = excluded.beat_order, status = excluded.status, chapter_id = excluded.chapter_id,
+                   entity_ids = excluded.entity_ids, updated_at = excluded.updated_at`).run(
+      bid,
+      id,
+      body.title,
+      body.body,
+      body.act,
+      body.type,
+      body.order,
+      body.status ?? "draft",
+      body.chapterId ?? null,
+      JSON.stringify(body.entityIds ?? []),
+      t,
+      t,
+    );
+    const row = db.prepare("SELECT * FROM plot_beats WHERE id = ? AND project_id = ?").get(bid, id) as PlotBeatRow;
+    return { beat: toPlotBeat(row) };
+  });
+
+  app.delete("/api/projects/:id/beats/:beatId", async (req) => {
+    const { id, beatId } = req.params as { id: string; beatId: string };
+    requireProjectAccess(app, req, id, true);
+    const row = db.prepare("SELECT * FROM plot_beats WHERE id = ? AND project_id = ?").get(beatId, id) as
+      | PlotBeatRow
+      | undefined;
+    if (!row) throw app.httpErrors.create(404, { error: "not_found" });
+    db.prepare("DELETE FROM plot_beats WHERE id = ? AND project_id = ?").run(beatId, id);
     return { ok: true };
   });
 

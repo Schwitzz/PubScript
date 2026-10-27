@@ -1,0 +1,205 @@
+/**
+ * Timeline styles (apps/web).
+ *
+ * Styles for the Chunk #5 derived timeline: a vertical, act-grouped reading
+ * order of plot beats with a connector spine, act headers, and beat cards.
+ * Reuses the `@pubscript/ui` design tokens (`--ps-*`) and shared utility
+ * classes (`heading`, `muted`).
+ */
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.timeline__header {
+  margin-bottom: 20px;
+}
+
+.timeline__filters {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+  padding: 14px 16px;
+  background: var(--ps-surface);
+  border: 1px solid var(--ps-border);
+  border-radius: var(--ps-radius);
+}
+
+.timeline__filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 180px;
+}
+
+.timeline__filter-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ps-text-muted);
+}
+
+.timeline__filter-label > .ps-input,
+.timeline__filter-label > select {
+  min-width: 200px;
+}
+
+.timeline__act-label-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.timeline__flow {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px 4px 24px;
+}
+
+.timeline__empty {
+  margin: 0;
+  padding: 40px;
+  text-align: center;
+  color: var(--ps-text-muted);
+  font-size: 15px;
+  border: 1px dashed var(--ps-border);
+  border-radius: var(--ps-radius);
+}
+
+.timeline__act {
+  margin-bottom: 28px;
+}
+
+.timeline__act-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 16px;
+}
+
+.timeline__act-label {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ps-text);
+}
+
+.timeline__act-sub {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ps-text-muted);
+}
+
+.timeline__act-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 12px;
+  background: var(--ps-accent);
+  color: var(--ps-accent-contrast);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.timeline__track {
+  position: relative;
+  padding-left: 28px;
+}
+
+.timeline__connector {
+  position: absolute;
+  left: 7px;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  background: var(--ps-border);
+}
+
+.timeline__item {
+  position: relative;
+  margin-bottom: 14px;
+}
+
+.timeline__dot {
+  position: absolute;
+  left: -28px;
+  top: 14px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--ps-surface);
+  border: 3px solid var(--ps-accent);
+}
+
+.timeline__dot-inner {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--ps-accent);
+}
+
+.timeline__card {
+  background: var(--ps-surface);
+  border: 1px solid var(--ps-border);
+  border-radius: var(--ps-radius);
+  padding: 12px 14px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.timeline__card:hover {
+  border-color: var(--ps-accent);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+}
+
+.timeline__card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.timeline__card-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ps-text);
+}
+
+.timeline__order {
+  font-size: 12px;
+  color: var(--ps-text-muted);
+}
+
+.timeline__card-body {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ps-text-muted);
+  line-height: 1.45;
+}
+
+.timeline__act-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 12px;
+  background: var(--ps-accent);
+  color: var(--ps-accent-contrast);
+  font-size: 12px;
+  font-weight: 700;
+}

@@ -8,6 +8,7 @@ import type {
   NewProject,
   Project,
   ProjectMeta,
+  PlotBeat,
 } from "./types.js";
 import type { StorageAdapter, StoreEvent } from "./storage.js";
 
@@ -159,6 +160,41 @@ export function createServerClient(opts: ServerClientOptions): StorageAdapter {
         nodes: b.nodes,
         edges: b.edges,
       });
+    },
+
+    async getBoard(projectId: string): Promise<Board | null> {
+      const res = await req<{ boards: Board[] }>(
+        "GET",
+        `/api/projects/${projectId}/boards`,
+      );
+      return res.boards[0] ?? null;
+    },
+
+    async listPlotBeats(projectId: string): Promise<PlotBeat[]> {
+      const res = await req<{ beats: PlotBeat[] }>(
+        "GET",
+        `/api/projects/${projectId}/beats`,
+      );
+      return res.beats;
+    },
+
+    async savePlotBeat(b: PlotBeat): Promise<void> {
+      await req("POST", `/api/projects/${b.projectId}/beats`, {
+        id: b.id,
+        projectId: b.projectId,
+        title: b.title,
+        body: b.body,
+        act: b.act,
+        type: b.type,
+        order: b.order,
+        status: b.status,
+        chapterId: b.chapterId,
+        entityIds: b.entityIds,
+      });
+    },
+
+    async deletePlotBeat(projectId: string, id: string): Promise<void> {
+      await req("DELETE", `/api/projects/${projectId}/beats/${id}`);
     },
 
     async saveAISession(s: AISession): Promise<void> {

@@ -5,6 +5,7 @@ import { ToastViewport } from "@pubscript/ui";
 import Write from "./routes/Write.js";
 import { Characters } from "./routes/Characters.js";
 import { Plot } from "./routes/Plot.js";
+import { Timeline } from "./routes/Timeline.js";
 import { Whiteboard } from "./routes/Whiteboard.js";
 import { AI } from "./routes/AI.js";
 import { Projects } from "./routes/Projects.js";
@@ -15,6 +16,7 @@ const NAV = [
   { to: "/", label: "Write", icon: "✎", end: true },
   { to: "/characters", label: "Entities", icon: "👥", end: false },
   { to: "/plot", label: "Plot", icon: "🗺", end: false },
+  { to: "/timeline", label: "Timeline", icon: "📅", end: false },
   { to: "/whiteboard", label: "Whiteboard", icon: "🧩", end: false },
   { to: "/ai", label: "AI", icon: "✨", end: false },
   { to: "/projects", label: "Projects", icon: "📁", end: false },
@@ -45,6 +47,7 @@ export default function App() {
           <Route path="/" element={<Write />} />
           <Route path="/characters" element={<Characters />} />
           <Route path="/plot" element={<Plot />} />
+          <Route path="/timeline" element={<Timeline />} />
           <Route path="/whiteboard" element={<Whiteboard />} />
           <Route path="/ai" element={<AI />} />
           <Route path="/projects" element={<Projects />} />

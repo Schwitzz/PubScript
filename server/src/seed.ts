@@ -77,6 +77,44 @@ function addBoard(db: any, projectId: string, board: Board): void {
   ).run(board.id, projectId, JSON.stringify(board.nodes), JSON.stringify(board.edges), t);
 }
 
+/** Upsert a single plot beat. */
+function addBeat(
+  db: any,
+  projectId: string,
+  beat: {
+    id: string;
+    title: string;
+    body: string;
+    act: number;
+    type: string;
+    order: number;
+    chapterId?: string;
+    entityIds?: string[];
+  },
+): void {
+  const t = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO plot_beats (id, project_id, title, body, act, type, beat_order, chapter_id, entity_ids, created_at, updated_at) ` +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT(project_id, id) DO UPDATE SET " +
+      "title = excluded.title, body = excluded.body, act = excluded.act, type = excluded.type, " +
+      "beat_order = excluded.beat_order, chapter_id = excluded.chapter_id, " +
+      "entity_ids = excluded.entity_ids, updated_at = excluded.updated_at",
+  ).run(
+    beat.id,
+    projectId,
+    beat.title,
+    beat.body,
+    beat.act,
+    beat.type,
+    beat.order,
+    beat.chapterId ?? null,
+    JSON.stringify(beat.entityIds ?? []),
+    t,
+    t,
+  );
+}
+
 async function main(): Promise<void> {
   const db = openDb();
 
@@ -262,8 +300,23 @@ async function main(): Promise<void> {
     ],
   });
 
+  // Plot beats across three acts.
+  const c1 = "c1";
+  const c2 = "c2";
+  const c3 = "c3";
+  addBeat(db, projectId, { id: "b1", title: "Mara arrives", body: "The ferry carries Mara Vell to the Glass Harbor before dawn.", act: 1, type: "event", order: 0, chapterId: c1 });
+  addBeat(db, projectId, { id: "b2", title: "The failing light", body: "Three nights without the beam; the fish are turning away.", act: 1, type: "event", order: 1, chapterId: c1 });
+  addBeat(db, projectId, { id: "b3", title: "The old keeper's silence", body: "Tomas never waves. Mara senses a grief she is not yet allowed to understand.", act: 1, type: "foreshadow", order: 2, chapterId: c1 });
+  addBeat(db, projectId, { id: "b4", title: "The storm", body: "The storm arrives on the second night, without apology.", act: 2, type: "turn", order: 0, chapterId: c2 });
+  addBeat(db, projectId, { id: "b5", title: "Mara climbs the lamp", body: "One hundred and fourteen steps; she coaxes the seized gears back to life.", act: 2, type: "event", order: 1, chapterId: c2 });
+  addBeat(db, projectId, { id: "b6", title: "Fen's warning", body: "They died because they forgot that someone had to keep the light.", act: 2, type: "reveal", order: 2, chapterId: c2 });
+  addBeat(db, projectId, { id: "b7", title: "The glass in the dark", body: "A shard of living glass — the light is mined, not made.", act: 2, type: "reveal", order: 3, chapterId: c3 });
+  addBeat(db, projectId, { id: "b8", title: "The inherited duty", body: "The old keeper never waved, never left. Some duties are inherited, like the tide.", act: 3, type: "turn", order: 0, chapterId: c3 });
+  addBeat(db, projectId, { id: "b9", title: "Mara chooses the light", body: "I want it. She accepts the keepership Tomas is offering.", act: 3, type: "climax", order: 1, chapterId: c3 });
+  addBeat(db, projectId, { id: "b10", title: "The light answers", body: "The beam sweeps out across the black water. The harbor is kept.", act: 3, type: "resolution", order: 2, chapterId: c3 });
+
   console.log(`seed: created demo project "${DEMO_TITLE}" (id ${projectId})`);
-  console.log(`seed:   1 book, 3 chapters, 4 characters, 1 world location, 1 board`);
+  console.log(`seed:   1 book, 3 chapters, 4 characters, 1 world location, 1 board, 10 plot beats`);
   console.log(`seed:   owner: ${owner.id}`);
   console.log(`seed:   login with PUBSCRIPT_ADMIN_EMAIL=${process.env.PUBSCRIPT_ADMIN_EMAIL ?? "admin@pubscript.local"}`);
   db.close();

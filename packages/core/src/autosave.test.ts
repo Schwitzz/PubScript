@@ -40,6 +40,14 @@ function mockAdapter(): StorageAdapter & { saved: DocumentRef[] } {
       return [];
     },
     async saveBoard() {},
+    async getBoard() {
+      return null;
+    },
+    async savePlotBeat() {},
+    async listPlotBeats() {
+      return [];
+    },
+    async deletePlotBeat() {},
     async saveAISession() {},
     async saveDocument(doc: DocumentRef) {
       saved.push(doc);

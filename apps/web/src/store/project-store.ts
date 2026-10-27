@@ -12,9 +12,13 @@
 import {
   createAutosave,
   type AutosaveState,
+  type Board,
   type Chapter,
   type DocumentRef,
   type Entity,
+  type FlowNode,
+  type FlowEdge,
+  type PlotBeat,
   type ProjectMeta,
   type StorageAdapter,
 } from "@pubscript/core";
@@ -37,6 +41,14 @@ interface ProjectStore {
   entities: Entity[];
   entitiesLoaded: boolean;
 
+  // --- plot beats (Chunk #5) ---
+  plotBeats: PlotBeat[];
+  plotBeatsLoaded: boolean;
+
+  // --- whiteboard (Chunk #5) ---
+  board: Board | null;
+  boardLoaded: boolean;
+
   // --- actions ---
   /** Load the project (seed a demo if empty) and select the first chapter. */
   init: () => Promise<void>;
@@ -56,6 +68,32 @@ interface ProjectStore {
   updateEntity: (entity: Entity) => Promise<void>;
   /** Delete an entity by id. */
   deleteEntity: (id: string) => Promise<void>;
+
+  // --- whiteboard actions (Chunk #5) ---
+  /** Load the story whiteboard for the active project. */
+  loadBoard: () => Promise<void>;
+  /** Persist the full board (nodes + edges). */
+  saveBoard: (board: Board) => Promise<void>;
+  /** Add a node to the board. */
+  addBoardNode: (node: FlowNode) => Promise<void>;
+  /** Update a node on the board. */
+  updateBoardNode: (node: FlowNode) => Promise<void>;
+  /** Delete a node from the board. */
+  deleteBoardNode: (id: string) => Promise<void>;
+  /** Add an edge to the board. */
+  addBoardEdge: (edge: FlowEdge) => Promise<void>;
+  /** Delete an edge from the board. */
+  deleteBoardEdge: (id: string) => Promise<void>;
+
+  // --- plot beat actions (Chunk #5) ---
+  /** Load all plot beats for the active project. */
+  loadPlotBeats: () => Promise<void>;
+  /** Persist an updated plot beat. */
+  savePlotBeat: (beat: PlotBeat) => Promise<void>;
+  /** Delete a plot beat. */
+  deletePlotBeat: (id: string) => Promise<void>;
+  /** Reorder plot beats within acts. */
+  reorderPlotBeats: (beats: PlotBeat[]) => Promise<void>;
 }
 
 /** Build a blank entity of the given kind for the active project. */
@@ -96,6 +134,10 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
     autosave: { dirty: false, saving: false, lastSavedAt: null, status: "saved" },
     entities: [],
     entitiesLoaded: false,
+    plotBeats: [],
+    plotBeatsLoaded: false,
+    board: null,
+    boardLoaded: false,
 
     init: async () => {
       set({ status: "loading", error: null });
@@ -122,6 +164,12 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
 
         // Load entities for the entity engine.
         await get().loadEntities();
+
+        // Load plot beats for the plot board + timeline.
+        await get().loadPlotBeats();
+
+        // Load the story whiteboard.
+        await get().loadBoard();
       } catch (e) {
         set({ error: e instanceof Error ? e.message : String(e), status: "ready" });
       }
@@ -183,6 +231,111 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
       set((state) => ({
         entities: state.entities.filter((e) => e.id !== id),
       }));
+    },
+
+    // --- plot beats (Chunk #5) ---
+    loadPlotBeats: async () => {
+      const { adapter, project } = get();
+      if (!adapter || !project) return;
+      const plotBeats = await adapter.listPlotBeats(project.id);
+      set({ plotBeats, plotBeatsLoaded: true });
+    },
+
+    savePlotBeat: async (beat: PlotBeat) => {
+      const { adapter } = get();
+      if (!adapter) throw new Error("No storage adapter.");
+      await adapter.savePlotBeat(beat);
+      set((state) => ({
+        plotBeats: [
+          ...state.plotBeats.filter((b) => b.id !== beat.id),
+          beat,
+        ],
+      }));
+    },
+
+    deletePlotBeat: async (id: string) => {
+      const { adapter, project } = get();
+      if (!adapter || !project) throw new Error("No active project.");
+      await adapter.deletePlotBeat(project.id, id);
+      set((state) => ({
+        plotBeats: state.plotBeats.filter((b) => b.id !== id),
+      }));
+    },
+
+    reorderPlotBeats: async (beats: PlotBeat[]) => {
+      const { adapter } = get();
+      if (!adapter) throw new Error("No storage adapter.");
+      const now = new Date().toISOString();
+      for (const beat of beats) {
+        const updated = { ...beat, order: beat.order, updatedAt: now };
+        await adapter.savePlotBeat(updated);
+      }
+      set({ plotBeats: beats });
+    },
+
+    // --- whiteboard (Chunk #5) ---
+    loadBoard: async () => {
+      const { adapter, project } = get();
+      if (!adapter || !project) return;
+      // Load the persisted story board for the project. Both adapters now
+      // support getBoard; fall back to a blank board when none exists.
+      const board = await adapter.getBoard(project.id);
+      set({
+        board: board ?? { id: "board-story", projectId: project.id, nodes: [], edges: [] },
+        boardLoaded: true,
+      });
+    },
+
+    saveBoard: async (board: Board) => {
+      const { adapter } = get();
+      if (!adapter) throw new Error("No storage adapter.");
+      await adapter.saveBoard(board);
+      set({ board });
+    },
+
+    addBoardNode: async (node: FlowNode) => {
+      const { board } = get();
+      if (!board) return;
+      const next: Board = { ...board, nodes: [...board.nodes, node] };
+      await get().saveBoard(next);
+    },
+
+    updateBoardNode: async (node: FlowNode) => {
+      const { board } = get();
+      if (!board) return;
+      const next: Board = {
+        ...board,
+        nodes: board.nodes.map((n) => (n.id === node.id ? node : n)),
+      };
+      await get().saveBoard(next);
+    },
+
+    deleteBoardNode: async (id: string) => {
+      const { board } = get();
+      if (!board) return;
+      const next: Board = {
+        ...board,
+        nodes: board.nodes.filter((n) => n.id !== id),
+        edges: board.edges.filter((e) => e.source !== id && e.target !== id),
+      };
+      await get().saveBoard(next);
+    },
+
+    addBoardEdge: async (edge: FlowEdge) => {
+      const { board } = get();
+      if (!board) return;
+      const next: Board = { ...board, edges: [...board.edges, edge] };
+      await get().saveBoard(next);
+    },
+
+    deleteBoardEdge: async (id: string) => {
+      const { board } = get();
+      if (!board) return;
+      const next: Board = {
+        ...board,
+        edges: board.edges.filter((e) => e.id !== id),
+      };
+      await get().saveBoard(next);
     },
   };
 });

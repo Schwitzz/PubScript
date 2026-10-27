@@ -7,6 +7,7 @@ import type {
   DocumentRef,
   Entity,
   NewProject,
+  PlotBeat,
   Project,
   ProjectMeta,
 } from "./types.js";
@@ -28,6 +29,7 @@ class PubScriptDB extends Dexie {
   chapters!: Table<Chapter, string>;
   entities!: Table<EntityRec, string>;
   boards!: Table<Board, string>;
+  plotBeats!: Table<PlotBeat, string>;
   aiSessions!: Table<AISession, string>;
 
   constructor() {
@@ -38,6 +40,8 @@ class PubScriptDB extends Dexie {
       chapters: "id, bookId, projectId",
       entities: "key, projectId, kind",
       boards: "id, projectId",
+      // Plot beats — atomic units of story structure (CHUNK #5).
+      plotBeats: "id, [projectId+act], projectId, chapterId",
       aiSessions: "id, projectId",
     });
   }
@@ -192,6 +196,35 @@ export const storageLocal: StorageAdapter = {
 
   async saveBoard(b: Board): Promise<void> {
     await db.boards.put(b);
+  },
+
+  async getBoard(projectId: string): Promise<Board | null> {
+    const rows = await db.boards
+      .where("projectId")
+      .equals(projectId)
+      .toArray();
+    return rows[0] ?? null;
+  },
+
+  async listPlotBeats(projectId: string): Promise<PlotBeat[]> {
+    const rows = await db.plotBeats
+      .where("projectId")
+      .equals(projectId)
+      .toArray();
+    // Stable order: by act, then order within act.
+    return rows.sort((a, b) => a.act - b.act || a.order - b.order);
+  },
+
+  async savePlotBeat(b: PlotBeat): Promise<void> {
+    await db.plotBeats.put(b);
+  },
+
+  async deletePlotBeat(projectId: string, id: string): Promise<void> {
+    const existing = await db.plotBeats.get(id);
+    if (!existing || existing.projectId !== projectId) {
+      throw new Error(`No plot beat ${id} in project ${projectId}.`);
+    }
+    await db.plotBeats.delete(id);
   },
 
   async saveAISession(s: AISession): Promise<void> {

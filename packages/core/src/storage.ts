@@ -13,6 +13,7 @@ import type {
   NewProject,
   Project,
   ProjectMeta,
+  PlotBeat,
   AISession,
 } from "./types.js";
 
@@ -53,6 +54,14 @@ export interface StorageAdapter {
    */
   searchEntities(projectId: string, q: string): Promise<Entity[]>;
   saveBoard(b: Board): Promise<void>;
+  /** Load the story board for a project (by id `b.id`, scoped to `projectId`). */
+  getBoard(projectId: string): Promise<Board | null>;
+
+  /** Plot beats — the atomic units of story structure (CHUNK #5). */
+  listPlotBeats(projectId: string): Promise<PlotBeat[]>;
+  savePlotBeat(b: PlotBeat): Promise<void>;
+  deletePlotBeat(projectId: string, id: string): Promise<void>;
+
   saveAISession(s: AISession): Promise<void>;
 
   // live updates

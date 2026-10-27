@@ -156,18 +156,6 @@ export type BeatTemplate =
 
 export type BeatStatus = "draft" | "revised" | "locked";
 
-export interface PlotBeat {
-  id: string;
-  projectId: string;
-  template: BeatTemplate;
-  title: string;
-  description: string;
-  status: BeatStatus;
-  chapterId?: string;
-  order: number;
-  notes: string;
-}
-
 export interface TimelineEvent {
   id: string;
   projectId: string;
@@ -258,6 +246,47 @@ export interface DocumentRef {
   doc: ProseMirrorDoc;
   rev: number;
 }
+
+/**
+ * A plot beat — the atomic unit of story structure. Beats are ordered within
+ * an act and carry a `type` that drives the timeline's colour coding. They are
+ * the source of truth for the timeline; the timeline is a derived view.
+ * See CHUNK #5 step 1.
+ */
+export type PlotBeatType =
+  | "setup"
+  | "conflict"
+  | "turn"
+  | "climax"
+  | "resolution"
+  | "scene"
+  | "note";
+
+export interface PlotBeat {
+  id: string;
+  projectId: string;
+  title: string;
+  body: string;
+  /** Act number (1, 2, 3, …). Beats are grouped and ordered by act. */
+  act: number;
+  /** Structural role; drives timeline colour and the template palette. */
+  type: PlotBeatType;
+  /** Order within the act (0-based). Lower comes first. */
+  order: number;
+  /** Progress status. Beats move draft → revised → locked. Locked beats are
+   * read-only until explicitly unlocked. */
+  status: PlotBeatStatus;
+  /** Optional link to the chapter this beat belongs to. */
+  chapterId?: string | undefined;
+  /** Optional links to entities (characters, locations, …) referenced in this
+   * beat. Stored as entity IDs. */
+  entityIds?: string[] | undefined;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** The progress status of a plot beat. */
+export type PlotBeatStatus = "draft" | "revised" | "locked";
 
 /** A generic entity — the discriminated union handled by the entity engine. */
 export type Entity = Character | WorldItem | Note;

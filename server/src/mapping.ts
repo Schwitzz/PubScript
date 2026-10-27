@@ -7,6 +7,7 @@ import type {
   Character,
   Entity,
   Note,
+  PlotBeat,
   Project,
   ProjectMeta,
   User,
@@ -67,6 +68,21 @@ export interface BoardRow {
   project_id: string;
   nodes: string;
   edges: string;
+  updated_at: string;
+}
+
+export interface PlotBeatRow {
+  id: string;
+  project_id: string;
+  title: string;
+  body: string;
+  act: number;
+  type: string;
+  beat_order: number;
+  status: string;
+  chapter_id: string | null;
+  entity_ids: string;
+  created_at: string;
   updated_at: string;
 }
 export interface AISessionRow {
@@ -158,6 +174,34 @@ export function toBoard(r: BoardRow): Board {
     nodes: JSON.parse(r.nodes),
     edges: JSON.parse(r.edges),
   };
+}
+
+export function toPlotBeat(r: PlotBeatRow): PlotBeat {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    title: r.title,
+    body: r.body,
+    act: r.act,
+    type: r.type as PlotBeat["type"],
+    order: r.beat_order,
+    status: (r.status as PlotBeat["status"]) ?? "draft",
+    chapterId: r.chapter_id ?? undefined,
+    entityIds: parseEntityIds(r.entity_ids),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+/** Parse the JSON `entity_ids` column into a string[] (empty when blank). */
+function parseEntityIds(raw: string): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 export function toAISession(r: AISessionRow): AISession {

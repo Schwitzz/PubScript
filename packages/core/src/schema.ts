@@ -4,6 +4,8 @@
  * to a kind here makes it appear in the UI with no per-entity code.
  */
 
+import type { PlotBeat, PlotBeatType as PlotBeatTypeRef } from "./types.js";
+
 export type FieldType = "text" | "textarea" | "select" | "list" | "link";
 
 export interface FieldDef {
@@ -99,3 +101,77 @@ export const ENTITY_FIELDS: Record<string, EntityKindDef> = {
 
 /** All entity kinds, in display order. */
 export const ENTITY_KINDS = Object.keys(ENTITY_FIELDS);
+
+/**
+ * Plot beat types with their palette labels, timeline colours and a short
+ * description shown on the beat board. See CHUNK #5 step 1.
+ */
+export const PLOT_BEAT_TYPES = {
+  setup: { label: "Setup", color: "#0f766e", description: "The world, the status quo." },
+  conflict: { label: "Conflict", color: "#b45309", description: "What gets in the way." },
+  turn: { label: "Turn", color: "#7c3aed", description: "A change of direction." },
+  climax: { label: "Climax", color: "#be123c", description: "The turning point of the story." },
+  resolution: { label: "Resolution", color: "#15803d", description: "The new normal." },
+  scene: { label: "Scene", color: "#0891b2", description: "A discrete scene beat." },
+  note: { label: "Note", color: "#475569", description: "A freeform note." },
+} as const;
+
+// `PlotBeatType` is defined once in types.ts; re-exported here for convenience
+// so callers can import it from the schema module.
+type PlotBeatType = PlotBeatTypeRef;
+
+/**
+ * Create a plot beat with sensible defaults and timestamps.
+ *
+ * @param id       Stable id (ulid).
+ * @param projectId Owning project.
+ * @param title    Beat title.
+ * @param act      Act number (1-based).
+ * @param type     Structural type (defaults to `note`).
+ * @param order    Order within the act (0-based).
+ * @param body     Optional body.
+ * @param chapterId Optional linked chapter id.
+ */
+export function createPlotBeat(
+  id: string,
+  projectId: string,
+  title: string,
+  act: number,
+  type: PlotBeatType = "note",
+  order = 0,
+  body = "",
+  chapterId?: string,
+  status: "draft" | "revised" | "locked" = "draft",
+): PlotBeat {
+  const now = new Date().toISOString();
+  return {
+    id,
+    projectId,
+    title,
+    body,
+    act,
+    type,
+    order,
+    status,
+    ...(chapterId ? { chapterId } : {}),
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/**
+ * Group beats by act and return an ordered map: act number → beats.
+ * Beats are sorted by `order` within each act.
+ */
+export function beatsByAct(beats: PlotBeat[]): Map<number, PlotBeat[]> {
+  const map = new Map<number, PlotBeat[]>();
+  for (const beat of beats) {
+    const list = map.get(beat.act) ?? [];
+    list.push(beat);
+    map.set(beat.act, list);
+  }
+  for (const list of map.values()) {
+    list.sort((a, b) => a.order - b.order);
+  }
+  return map;
+}

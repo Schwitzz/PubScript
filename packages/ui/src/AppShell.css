@@ -298,6 +298,8 @@ body {
 .ps-btn-lg { padding: 10px 20px; font-size: 15px; }
 .ps-btn-primary { background: var(--ps-accent); color: var(--ps-accent-contrast); }
 .ps-btn-primary:hover:not(:disabled) { filter: brightness(1.08); }
+.ps-btn-accent { background: var(--ps-accent); color: var(--ps-accent-contrast); border-color: var(--ps-accent); }
+.ps-btn-accent:hover:not(:disabled) { filter: brightness(1.08); }
 .ps-btn-secondary { background: var(--ps-surface-2); border-color: var(--ps-border); color: var(--ps-text); }
 .ps-btn-secondary:hover:not(:disabled) { background: var(--ps-border); }
 .ps-btn-ghost { background: transparent; color: var(--ps-text); }

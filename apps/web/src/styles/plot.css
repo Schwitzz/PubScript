@@ -1,0 +1,393 @@
+/**
+ * Plot board styles (apps/web).
+ *
+ * Styles for the Chunk #5 plot board: the three-act beat columns, beat cards
+ * with drag-to-reorder, the create-template picker, and the edit modal form.
+ * Reuses the `@pubscript/ui` design tokens (`--ps-*`) and component classes
+ * (`ps-btn`, `ps-badge`, `ps-modal-*`, `ps-input`).
+ */
+
+/* ---- Global utility classes (shared across Chunk #5 routes) ---- */
+
+.heading {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--ps-text);
+  letter-spacing: -0.02em;
+}
+
+.muted {
+  margin: 0;
+  color: var(--ps-text-muted);
+  font-size: 14px;
+}
+
+/* ---- Modal form fields ---- */
+
+.modal__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+
+.field > span:first-child {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ps-text-muted);
+}
+
+.field__select,
+.field__textarea {
+  width: 100%;
+  padding: 8px 10px;
+  background: var(--ps-surface-2);
+  border: 1px solid var(--ps-border);
+  border-radius: var(--ps-radius);
+  color: var(--ps-text);
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.field__select:focus,
+.field__textarea:focus {
+  outline: none;
+  border-color: var(--ps-accent);
+}
+
+.field__textarea {
+  resize: vertical;
+  min-height: 90px;
+  font-family: inherit;
+}
+
+/* ---- Plot board ---- */
+
+.plot {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.plot__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.plot__board {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+}
+
+.plot__column {
+  background: var(--ps-surface);
+  border: 1px solid var(--ps-border);
+  border-radius: var(--ps-radius);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  min-height: 200px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.plot__column--drop {
+  border-color: var(--ps-accent);
+  background: color-mix(in srgb, var(--ps-accent) 6%, var(--ps-surface));
+}
+
+.plot__column-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.plot__column-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ps-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.plot__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 11px;
+  background: var(--ps-surface-2);
+  color: var(--ps-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.plot__column-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+
+/* ---- Progress bar ---- */
+
+.plot__progress {
+  position: relative;
+  margin-top: 12px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--ps-surface-2);
+  overflow: hidden;
+}
+
+.plot__progress-bar {
+  height: 100%;
+  border-radius: 4px;
+  background: var(--ps-success);
+  transition: width 0.3s ease;
+}
+
+.plot__progress-label {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--ps-text-muted);
+}
+
+.plot__cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 40px;
+}
+
+.plot__empty {
+  margin: 0;
+  padding: 16px;
+  text-align: center;
+  color: var(--ps-text-muted);
+  font-size: 13px;
+  border: 1px dashed var(--ps-border);
+  border-radius: var(--ps-radius);
+}
+
+.plot__card {
+  background: var(--ps-surface-2);
+  border: 1px solid var(--ps-border);
+  border-radius: var(--ps-radius);
+  padding: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.plot__card:hover {
+  border-color: var(--ps-accent);
+}
+
+.plot__card--dragging {
+  opacity: 0.5;
+  transform: rotate(2deg);
+}
+
+.plot__card--locked {
+  opacity: 0.75;
+  background: color-mix(in srgb, var(--ps-text-muted) 6%, var(--ps-surface-2));
+}
+
+.plot__card--locked:hover {
+  border-color: var(--ps-border);
+  transform: none;
+}
+
+.plot__card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.plot__card-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ps-text);
+  line-height: 1.3;
+}
+
+.plot__card-body {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ps-text-muted);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.plot__delete {
+  background: none;
+  border: none;
+  color: var(--ps-text-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+  opacity: 0;
+  transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.plot__card:hover .plot__delete {
+  opacity: 1;
+}
+
+.plot__delete:hover {
+  color: var(--ps-danger);
+  background: color-mix(in srgb, var(--ps-danger) 12%, transparent);
+}
+
+.plot__card-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+/* ---- Entity picker in edit modal ---- */
+
+.plot__entity-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.plot__entity-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ps-text);
+  padding: 4px 6px;
+  border-radius: var(--ps-radius);
+  transition: background 0.12s ease;
+}
+
+.plot__entity-option:hover {
+  background: color-mix(in srgb, var(--ps-accent) 6%, transparent);
+}
+
+.plot__entity-option input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--ps-accent);
+}
+
+/* ---- Template picker ---- */
+
+.plot__templates {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.plot__templates-hint {
+  margin-bottom: 4px;
+}
+
+.plot__templates-divider {
+  position: relative;
+  text-align: center;
+  margin: 8px 0;
+  font-size: 13px;
+  color: var(--ps-text-muted);
+}
+
+.plot__templates-divider::before,
+.plot__templates-divider::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: 40%;
+  height: 1px;
+  background: var(--ps-border);
+}
+
+.plot__templates-divider::before {
+  left: 0;
+}
+
+.plot__templates-divider::after {
+  right: 0;
+}
+
+.plot__template {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--ps-surface-2);
+  border: 1px solid var(--ps-border);
+  border-radius: var(--ps-radius);
+  color: var(--ps-text);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+  text-align: left;
+}
+
+.plot__template:hover {
+  border-color: var(--ps-accent);
+  background: color-mix(in srgb, var(--ps-accent) 8%, var(--ps-surface-2));
+}
+
+.plot__template-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ps-text);
+}
+
+.plot__template-desc {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.plot__template-count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ps-text-muted);
+  white-space: nowrap;
+}
+
+.plot__template-types {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
+  gap: 8px;
+}
+
+.plot__template--type {
+  justify-content: center;
+}
