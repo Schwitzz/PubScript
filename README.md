@@ -37,6 +37,6 @@ One container serves the web app, runs the Fastify API, and stores SQLite on a v
 
 ## Status
 
-**CHUNK #1 — Scaffold & Foundations** is complete: monorepo, strict TypeScript, the app shell, the theming system, the `packages/core` contracts, a Fastify server skeleton, and a green CI pipeline.
+**CHUNK #1 through #6 are complete and CI-green:** the monorepo with strict TypeScript, the app shell and theming system, the `packages/core` contracts, the Fastify multi-tenant server, the TipTap writing surface, characters & world-building, the plot & whiteboard surface, and the export pipeline (Markdown/HTML/EPUB/DOCX/ODT/PDF with an ExportDialog). `pnpm typecheck`, `pnpm test`, `pnpm lint`, and `pnpm build` all pass across the workspace.
 
-*Next: [CHUNK #2](./CHUNK%232.md) — Data Model, Storage & Auth.*
+*Next: [CHUNK #7](./CHUNK%237.md) — Spell & Grammar.*
