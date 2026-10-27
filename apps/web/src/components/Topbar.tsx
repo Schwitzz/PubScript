@@ -16,9 +16,10 @@ const TITLES: Record<string, string> = {
 
 export interface TopbarProps {
   onOpenPalette: () => void;
+  onOpenExport: () => void;
 }
 
-export function Topbar({ onOpenPalette }: TopbarProps) {
+export function Topbar({ onOpenPalette, onOpenExport }: TopbarProps) {
   const location = useLocation();
   const theme = useSettings((s) => s.theme);
   const setTheme = useSettings((s) => s.setTheme);
@@ -41,6 +42,14 @@ export function Topbar({ onOpenPalette }: TopbarProps) {
       >
         <span>Search</span>
         <span className="ps-command-kbd" style={{ marginLeft: 8 }}>⌘K</span>
+      </button>
+
+      <button
+        className="ps-nav-item"
+        onClick={onOpenExport}
+        style={{ width: "auto", padding: "6px 10px" }}
+      >
+        <span>Export</span>
       </button>
 
       <Select

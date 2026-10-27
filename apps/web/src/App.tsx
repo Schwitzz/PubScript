@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Routes, Route } from "react-router-dom";
 import { Sidebar, Topbar, CommandPalette } from "./components/index.js";
+import { ExportDialog } from "./features/export/ExportDialog.js";
 import { ToastViewport } from "@pubscript/ui";
 import Write from "./routes/Write.js";
 import { Characters } from "./routes/Characters.js";
@@ -26,6 +27,7 @@ const NAV = [
 
 export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -41,7 +43,7 @@ export default function App() {
   return (
     <div className="ps-app">
       <Sidebar nav={NAV} />
-      <Topbar onOpenPalette={() => setPaletteOpen(true)} />
+      <Topbar onOpenPalette={() => setPaletteOpen(true)} onOpenExport={() => setExportOpen(true)} />
       <main className="ps-main">
         <Routes>
           <Route path="/" element={<Write />} />
@@ -58,6 +60,7 @@ export default function App() {
       </main>
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} nav={NAV} />
+      <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
       <ToastViewport />
     </div>
   );

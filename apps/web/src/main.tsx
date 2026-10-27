@@ -8,6 +8,7 @@ import "./styles/entities.css";
 import "./styles/plot.css";
 import "./styles/timeline.css";
 import "./styles/whiteboard.css";
+import "./styles/export.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

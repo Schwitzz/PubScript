@@ -1,0 +1,74 @@
+/**
+ * Export dialog styles (apps/web).
+ *
+ * Styles for the Chunk #6 export modal: format/theme/scope selectors and the
+ * export action row. Reuses the `@pubscript/ui` design tokens (`--ps-*`) and
+ * component classes (`ps-btn`, `ps-input`, `ps-modal-*`).
+ */
+
+.ps-export {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 320px;
+}
+
+.ps-export-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ps-export-field > span {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ps-text-muted);
+}
+
+.ps-export select.ps-input {
+  width: 100%;
+  padding: 8px 10px;
+  background: var(--ps-surface-2);
+  border: 1px solid var(--ps-border);
+  border-radius: var(--ps-radius);
+  color: var(--ps-text);
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.ps-export select.ps-input:focus {
+  outline: none;
+  border-color: var(--ps-accent);
+}
+
+/* Scope toggle */
+
+.ps-export-scope {
+  display: flex;
+  gap: 8px;
+}
+
+.ps-export-scope .ps-btn {
+  flex: 1;
+}
+
+/* Error message */
+
+.ps-export-error {
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--ps-danger);
+  background: color-mix(in srgb, var(--ps-danger) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ps-danger) 25%, transparent);
+  border-radius: var(--ps-radius);
+}
+
+/* Action row */
+
+.ps-export-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
