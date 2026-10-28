@@ -534,6 +534,47 @@ body {
 .ps-settings-desc { font-size: 13px; color: var(--ps-text-muted); margin: 2px 0 0; }
 .ps-settings-group { margin-bottom: 24px; }
 .ps-settings-group h3 { margin: 0 0 12px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ps-text-muted); }
+.ps-settings-field { display: flex; flex-direction: column; gap: 6px; min-width: 220px; }
+.ps-settings-field .ps-settings-label { font-size: 13px; font-weight: 600; }
+
+/* CheckPanel — spell & grammar review (Chunk #7) */
+.ps-check { display: flex; flex-direction: column; height: 100%; background: var(--ps-panel); color: var(--ps-text); }
+.ps-check-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--ps-border); }
+.ps-check-title { font-size: 13px; font-weight: 600; letter-spacing: 0.01em; }
+.ps-check-count { font-size: 11px; color: var(--ps-text-muted); font-weight: 500; }
+.ps-check-close { width: 24px; height: 24px; border: none; background: transparent; color: var(--ps-text-muted); cursor: pointer; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 18px; line-height: 1; }
+.ps-check-close:hover { background: var(--ps-hover); color: var(--ps-text); }
+.ps-check-filters { display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--ps-border); }
+.ps-check-filter { border: none; background: transparent; color: var(--ps-text-muted); font-size: 12px; padding: 4px 10px; border-radius: 14px; cursor: pointer; font-weight: 500; }
+.ps-check-filter:hover { color: var(--ps-text); }
+.ps-check-filter.active { background: var(--ps-accent); color: white; }
+.ps-check-body { flex: 1; overflow-y: auto; padding: 8px; }
+.ps-check-empty { text-align: center; padding: 40px 20px; color: var(--ps-text-muted); }
+.ps-check-empty-icon { font-size: 32px; margin-bottom: 8px; opacity: 0.6; }
+.ps-check-empty-title { font-size: 14px; font-weight: 600; color: var(--ps-text); margin-bottom: 4px; }
+.ps-check-empty-text { font-size: 12px; line-height: 1.5; }
+.ps-check-item { padding: 10px 12px; border-radius: 8px; border-left: 3px solid transparent; margin-bottom: 4px; }
+.ps-check-item:hover { background: var(--ps-hover); }
+.ps-check-item.active { background: rgba(124, 139, 245, 0.14); border-left-color: var(--ps-accent); }
+.ps-check-item.severity-grammar { border-left-color: #f5a54f; }
+.ps-check-item.severity-style { border-left-color: #7c8bf5; }
+.ps-check-item.severity-capitalization { border-left-color: #4fb3a3; }
+.ps-check-item.severity-punctuation { border-left-color: #b07ce3; }
+.ps-check-word { font-size: 13px; font-weight: 600; }
+.ps-check-word code { font-family: var(--ps-mono); background: var(--ps-elevated); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+.ps-check-msg { font-size: 12px; color: var(--ps-text-muted); margin-top: 3px; line-height: 1.4; }
+.ps-check-suggest { margin-top: 8px; }
+.ps-check-suggest-head { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ps-text-muted); margin-bottom: 5px; }
+.ps-check-suggest-item { display: inline-block; font-size: 12px; padding: 3px 9px; margin: 0 4px 4px 0; background: var(--ps-elevated); border: 1px solid var(--ps-border); border-radius: 12px; cursor: pointer; }
+.ps-check-suggest-item:hover { border-color: var(--ps-accent); color: var(--ps-accent); }
+.ps-check-suggest-item.active { border-color: var(--ps-accent); background: rgba(124, 139, 245, 0.16); color: var(--ps-accent); }
+.ps-check-suggest-item.disabled { opacity: 0.4; cursor: default; pointer-events: none; }
+.ps-check-actions { display: flex; gap: 6px; margin-top: 8px; }
+.ps-check-btn { border: none; border-radius: 6px; font-size: 12px; padding: 4px 10px; cursor: pointer; font-weight: 500; }
+.ps-check-btn.primary { background: var(--ps-accent); color: white; }
+.ps-check-btn.primary:hover { filter: brightness(1.08); }
+.ps-check-btn.ghost { background: transparent; color: var(--ps-text-muted); border: 1px solid var(--ps-border); }
+.ps-check-btn.ghost:hover { color: var(--ps-text); border-color: var(--ps-text-muted); }
 
 /* ---- Theme swatches ---- */
 .ps-swatches { display: flex; gap: 10px; flex-wrap: wrap; }

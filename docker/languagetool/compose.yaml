@@ -1,0 +1,24 @@
+# LanguageTool server for grammar checking.
+#
+# Usage:
+#   docker compose -f docker/compose.yaml -f docker/languagetool/compose.yaml up
+#
+# The LanguageTool server listens on port 8010 by default.
+# Set `grammarProvider: "languagetool"` and `grammarServerUrl: "http://localhost:8010"`
+# in PubScript settings to enable network-based grammar checking.
+
+services:
+  languagetool:
+    image: erikvl87/languagetool-server:latest
+    ports:
+      - "8010:8010"
+    environment:
+      - LANGUAGETOOL_HOME=/home/languagetool
+    volumes:
+      - ./languagetool-data:/home/languagetool
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "http://localhost:8010/v2/check"]
+      interval: 10s
+      timeout: 5s
+      retries: 5

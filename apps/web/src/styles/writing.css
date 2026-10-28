@@ -159,3 +159,19 @@
   pointer-events: none;
   height: 0;
 }
+
+/* ── Spell & grammar squiggle decorations ─────────────────────────── */
+
+/* Red squiggle under misspelled words. */
+.ps-spell-deco {
+  text-decoration: underline wavy var(--ps-danger, #e5484d);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+
+/* Blue squiggle under grammar/style issues. */
+.ps-grammar-deco {
+  text-decoration: underline wavy var(--ps-accent, #7c8bf5);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}

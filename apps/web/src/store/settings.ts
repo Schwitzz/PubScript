@@ -18,6 +18,8 @@ export function fontFamilyCss(value: FontFamily): string {
   return found?.css ?? FONT_FAMILIES.at(0)?.css ?? "";
 }
 
+export type GrammarProvider = "local" | "languagetool";
+
 export interface AppSettings {
   theme: ThemeId;
   accentColor: string;
@@ -31,6 +33,12 @@ export interface AppSettings {
   autoSave: boolean;
   focusMode: boolean;
   typewriterMode: boolean;
+  // Spell & grammar (Chunk #7)
+  enableSpellcheck: boolean;
+  enableGrammarCheck: boolean;
+  spellcheckLanguage: string;
+  grammarProvider: GrammarProvider;
+  grammarApiKey: string;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -46,6 +54,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoSave: true,
   focusMode: false,
   typewriterMode: false,
+  // Spell & grammar (Chunk #7)
+  enableSpellcheck: true,
+  enableGrammarCheck: false,
+  spellcheckLanguage: "en_US",
+  grammarProvider: "local",
+  grammarApiKey: "",
 };
 
 const STORAGE_KEY = "pubscript.settings.v1";

@@ -15,6 +15,8 @@ import { useProjectStore } from "../store/project-store.js";
 import { useSettings } from "../store/settings.js";
 import { ContextRail } from "../features/entities/ContextRail.js";
 import { MentionPopover } from "../features/entities/MentionPopover.js";
+import { CheckPanel } from "./CheckPanel.js";
+import { useCheckService } from "../hooks/useCheckService.js";
 
 /** Block-level tags that can contain the cursor and be highlighted in focus mode. */
 const BLOCK_TAGS = new Set(["P", "H1", "H2", "H3", "BLOCKQUOTE", "PRE", "LI", "DIV"]);
@@ -89,6 +91,8 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
       scheduleSave(ref);
     },
   });
+
+  const check = useCheckService({ editor });
 
   // Sync content when the active chapter changes. emitUpdate:false keeps this
   // from re-entering onUpdate (which would otherwise re-save what we just loaded).
@@ -246,6 +250,17 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
           entities={entities}
           onOpenEntity={(id) => navigate(`/characters?entity=${encodeURIComponent(id)}`)}
         />
+        {check.open && (
+          <CheckPanel
+            issues={check.issues}
+            activeIndex={check.activeIndex}
+            onNavigate={check.onNavigate}
+            onApply={check.onApply}
+            onDismiss={check.onDismiss}
+            onAddToDictionary={check.onAddToDictionary}
+            onClose={() => check.setOpen(false)}
+          />
+        )}
       </div>
 
       <div className="ps-writing-status">

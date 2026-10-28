@@ -1,4 +1,4 @@
-import { useSettings, FONT_FAMILIES, type Density, type FontFamily } from "../store/settings.js";
+import { useSettings, FONT_FAMILIES, type Density, type FontFamily, type AppSettings } from "../store/settings.js";
 import { Select, Button, toast } from "@pubscript/ui";
 import { THEME_IDS, THEME_LABELS } from "@pubscript/ui";
 
@@ -170,6 +170,79 @@ export function Settings() {
             />
           </label>
         </div>
+
+        <div className="ps-settings-row">
+          <div>
+            <div className="ps-settings-label">Spellcheck</div>
+            <div className="ps-settings-desc">Underline misspelled words as you write. Uses a bundled English dictionary locally.</div>
+          </div>
+          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={s.enableSpellcheck}
+              onChange={(e) => set({ enableSpellcheck: e.target.checked })}
+            />
+          </label>
+        </div>
+
+        {s.enableSpellcheck && (
+          <div className="ps-settings-row">
+            <label className="ps-settings-field">
+              <span className="ps-settings-label">Language</span>
+              <select
+                value={s.spellcheckLanguage}
+                onChange={(e) => set({ spellcheckLanguage: e.target.value })}
+              >
+                <option value="en_US">English (US)</option>
+                <option value="en_GB">English (UK)</option>
+                <option value="ca_ES">Català (Espanya)</option>
+              </select>
+            </label>
+          </div>
+        )}
+
+        <div className="ps-settings-row">
+          <div>
+            <div className="ps-settings-label">Grammar checking</div>
+            <div className="ps-settings-desc">Suggest grammar and style fixes inline.</div>
+          </div>
+          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={s.enableGrammarCheck}
+              onChange={(e) => set({ enableGrammarCheck: e.target.checked })}
+            />
+          </label>
+        </div>
+
+        {s.enableGrammarCheck && s.grammarProvider === "languagetool" && (
+          <div className="ps-settings-row">
+            <label className="ps-settings-field">
+              <span className="ps-settings-label">LanguageTool API key</span>
+              <input
+                type="password"
+                placeholder="Optional — uses the public endpoint without a key"
+                value={s.grammarApiKey}
+                onChange={(e) => set({ grammarApiKey: e.target.value })}
+              />
+            </label>
+          </div>
+        )}
+
+        {s.enableGrammarCheck && (
+          <div className="ps-settings-row">
+            <label className="ps-settings-field">
+              <span className="ps-settings-label">Grammar provider</span>
+              <select
+                value={s.grammarProvider}
+                onChange={(e) => set({ grammarProvider: e.target.value as AppSettings["grammarProvider"] })}
+              >
+                <option value="local">Built-in (local)</option>
+                <option value="languagetool">LanguageTool (cloud)</option>
+              </select>
+            </label>
+          </div>
+        )}
       </div>
 
       <div className="ps-settings-row">
