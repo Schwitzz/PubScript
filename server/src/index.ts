@@ -9,6 +9,7 @@ import { openDb, ensureAdmin } from "./db.js";
 import { hashPassword, registerAuthHook, registerAuthRoutes } from "./auth.js";
 import { registerRoutes } from "./routes.js";
 import { registerWs } from "./ws.js";
+import { registerAdminRoutes } from "./admin.js";
 
 /** A Fastify error carrying a status code and a serializable payload. */
 export interface HttpError extends Error {
@@ -64,6 +65,7 @@ export async function buildApp() {
   registerAuthHook(app);
   registerAuthRoutes(app);
   registerRoutes(app);
+  registerAdminRoutes(app);
   registerWs(app);
 
   return app;

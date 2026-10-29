@@ -1,6 +1,7 @@
 import type {
   AISession,
   AISessionRole,
+  AuditLogEntry,
   Board,
   Book,
   Chapter,
@@ -28,6 +29,15 @@ export interface ShareRow {
   project_id: string;
   user_id: string;
   perm: "read" | "edit";
+}
+
+/** Raw `audit` table row (CHUNK #10). */
+export interface AuditRow {
+  id: string;
+  at: string;
+  user_id: string | null;
+  action: string;
+  detail: string;
 }
 export interface ProjectRow {
   id: string;
@@ -104,6 +114,23 @@ export function toUser(r: UserRow): User {
     displayName: r.display_name,
     role: r.role,
     createdAt: r.created_at,
+  };
+}
+
+/** Map a raw `audit` row to the shared `AuditLogEntry` (CHUNK #10). */
+export function toAudit(r: AuditRow): AuditLogEntry {
+  let detail: Record<string, unknown> = {};
+  try {
+    detail = JSON.parse(r.detail ?? "{}") as Record<string, unknown>;
+  } catch {
+    detail = {};
+  }
+  return {
+    id: r.id,
+    at: r.at,
+    userId: r.user_id,
+    action: r.action,
+    detail,
   };
 }
 

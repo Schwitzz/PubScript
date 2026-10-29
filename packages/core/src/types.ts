@@ -24,6 +24,19 @@ export interface User {
   createdAt: string;
 }
 
+/** A single row in the instance audit log (CHUNK #10). */
+export interface AuditLogEntry {
+  id: string;
+  /** ISO-8601 UTC timestamp of when the action occurred. */
+  at: string;
+  /** Id of the acting user, or `null` for system actions. */
+  userId: string | null;
+  /** Machine-readable action name, e.g. `user_create`, `share_grant`. */
+  action: string;
+  /** Free-form context for the action (email, targetId, perm, …). */
+  detail: Record<string, unknown>;
+}
+
 export interface Project {
   id: string;
   projectId: string;

@@ -115,11 +115,62 @@ function addBeat(
   );
 }
 
+/**
+ * Seed a set of admin users from env (CHUNK #10).
+ *
+ * `PUBSCRIPT_SEED_ADMIN_USERS` is a JSON array of
+ * `{ email, password, displayName }` objects. Idempotent: an admin with a
+ * matching email is left untouched. Passwords must be at least 8 characters.
+ */
+async function seedAdmins(db: any, hashPassword: (pw: string) => Promise<string>): Promise<void> {
+  const raw = process.env.PUBSCRIPT_SEED_ADMIN_USERS;
+  if (!raw) return;
+
+  let admins: Array<{ email: string; password: string; displayName: string }>;
+  try {
+    admins = JSON.parse(raw);
+  } catch {
+    throw new Error("seed: PUBSCRIPT_SEED_ADMIN_USERS is not valid JSON");
+  }
+  if (!Array.isArray(admins)) {
+    throw new Error("seed: PUBSCRIPT_SEED_ADMIN_USERS must be a JSON array");
+  }
+
+  for (const a of admins) {
+    const email = a.email?.toLowerCase();
+    const password = a.password ?? "";
+    const displayName = a.displayName ?? email?.split("@")[0] ?? "Admin";
+    if (!email || password.length < 8) {
+      throw new Error(`seed: skipping invalid admin entry (email=${email}, password too short)`);
+    }
+
+    const existing = db.prepare("SELECT id FROM users WHERE email = ?").get(email) as
+      | { id: string }
+      | undefined;
+    if (existing) continue;
+
+    const id = ulid();
+    const now = new Date().toISOString();
+    const passHash = await hashPassword(password);
+    db.prepare(
+      "INSERT INTO users (id, email, pass_hash, display_name, role, disabled, created_at) " +
+        "VALUES (?, ?, ?, ?, 'admin', 0, ?)",
+    ).run(id, email, passHash, displayName, now);
+    db.prepare(
+      "INSERT INTO audit (id, at, user_id, action, detail) VALUES (?, ?, ?, 'admin.seed', ?)",
+    ).run(ulid(), now, id, JSON.stringify({ email }));
+    console.log(`seed: created admin ${displayName} <${email}> (id ${id})`);
+  }
+}
+
 async function main(): Promise<void> {
   const db = openDb();
 
   // Ensure an admin owner exists (idempotent).
   await ensureAdmin(db, hashPassword);
+
+  // Seed any additional admin users from PUBSCRIPT_SEED_ADMIN_USERS (CHUNK #10).
+  await seedAdmins(db, hashPassword);
   const owner = db.prepare("SELECT id FROM users WHERE role = 'admin' LIMIT 1").get() as { id: string };
   if (!owner) throw new Error("seed: no admin user to own the demo project");
 

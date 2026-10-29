@@ -75,3 +75,30 @@ export function ensureAdmin(db: Db, hashPassword: (pw: string) => Promise<string
     );
   });
 }
+
+/**
+ * Record an admin action in the audit log.
+ *
+ * Never throws: audit logging must never break its caller (e.g. a route
+ * handler). Malformed detail is coerced to a JSON string; a DB failure is
+ * swallowed.
+ *
+ * @param db   open database handle
+ * @param action machine-readable action name (e.g. `user_create`)
+ * @param userId id of the acting admin, or `null` for system actions
+ * @param detail free-form context object
+ */
+export function auditLog(
+  db: Db,
+  action: string,
+  userId: string | null,
+  detail: Record<string, unknown> = {},
+): void {
+  try {
+    db.prepare(
+      "INSERT INTO audit (id, at, user_id, action, detail) VALUES (?, ?, ?, ?, ?)",
+    ).run(ulid(), new Date().toISOString(), userId, action, JSON.stringify(detail));
+  } catch {
+    // Audit logging must never break its caller.
+  }
+}
