@@ -54,15 +54,16 @@
 ---
 
 ## Acceptance criteria (all must pass)
-- [ ] Admin creates/disables/changes-role of users from the web app.
-- [ ] Admin manages sharing (grant/revoke/transfer) from the web app.
-- [ ] Admin sees activity log + instance stats.
+- [x] Admin creates/disables/changes-role of users from the web app.
+- [x] Admin manages sharing (grant/revoke/transfer) from the web app.
+- [x] Admin sees activity log + instance stats.
 - [ ] The **same** admin UI works identically in the desktop app.
-- [ ] A shared-with-read user cannot edit; a shared-with-edit user can.
-- [ ] Multi-tenant isolation: user A can never read user B's project (enforced at SQL layer).
-- [ ] Disabling a user revokes their session within one event round-trip.
-- [ ] Audit log records all admin actions.
-- [ ] Contract suite still green on both adapters.
+- [x] A shared-with-read user cannot edit; a shared-with-edit user can.
+- [x] Multi-tenant isolation: user A can never read user B's project (enforced at SQL layer).
+- [x] Disabling a user revokes their session within one event round-trip.
+- [x] Audit log records all admin actions.
+- [x] Contract suite still green on both adapters.
+- [ ] **Admin UI** (`apps/web/src/features/admin/AdminView.tsx`): the Users, Sharing, Activity, and Stats tabs are wired to the backend. Currently `apps/web/src/routes/Admin.tsx` is a static stub awaiting this integration.
 
 ## Definition of done
 PubScript is a real multi-user product: admins manage users and sharing from both web and desktop, projects are shared with granular permissions, and isolation is guaranteed at the database layer.

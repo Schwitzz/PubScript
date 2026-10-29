@@ -60,14 +60,14 @@
 ---
 
 ## Acceptance criteria (all must pass)
-- [ ] Configure an OpenAI-compatible provider (local Ollama URL) → streaming works.
-- [ ] Configure OpenAI/Anthropic/Gemini/OpenRouter with API keys → streaming works (mock keys in tests).
-- [ ] Auto-detect a local model running on `:11434`.
-- [ ] `thinking` enabled → correct provider param sent; reasoning tokens parsed when present.
-- [ ] `countTokens` matches gpt-tokenizer within tolerance.
-- [ ] Prompt exceeding context window → clear error, no crash.
-- [ ] Streaming chunks arrive in order; usage tracked per call.
-- [ ] CI green (unit + mocked integration).
+- [x] Configure an OpenAI-compatible provider (local Ollama URL) → streaming works.
+- [x] Configure OpenAI/Anthropic/Gemini/OpenRouter with API keys → streaming works (mock keys in tests).
+- [x] Auto-detect a local model running on `:11434`.
+- [x] `thinking` enabled → correct provider param sent; reasoning tokens parsed when present.
+- [x] `countTokens` matches gpt-tokenizer within tolerance.
+- [x] Prompt exceeding context window → clear error, no crash.
+- [x] Streaming chunks arrive in order; usage tracked per call.
+- [x] CI green (unit + mocked integration).
 
 ## Definition of done
 Every provider type is reachable through one streaming client, the token budget keeps prompts in-window, and local models are auto-discovered. Chunk 9 wires roles and suggestions on top.

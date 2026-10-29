@@ -55,7 +55,7 @@
 ---
 
 ## Acceptance criteria (all must pass)
-- [ ] `docker compose up` → app + API + SQLite running; `/api/health` green; app loads.
+- [x] `docker compose up` → app + API + SQLite running; `/api/health` green; app loads.
 - [ ] Linux build produces AppImage + `.deb` + `.rpm`; Windows: NSIS + portable; macOS: `.dmg`.
 - [ ] Desktop app: native file save/open, system print-to-PDF, local AI detection.
 - [ ] Parity matrix documents every feature; contract suite + Playwright prove web/desktop parity.
