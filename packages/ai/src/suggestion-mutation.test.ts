@@ -78,8 +78,6 @@ describe("SuggestionMutation", () => {
     const mut = new SuggestionMutation(suggestion({
       originalText: "The cat sat",
       newText: "The dog barked",
-      anchorIndex: undefined,
-      spanLength: undefined,
     }));
     const result = mut.apply(doc);
     expect(result.success).toBe(true);
@@ -91,8 +89,6 @@ describe("SuggestionMutation", () => {
     const mut = new SuggestionMutation(suggestion({
       originalText: "cat",
       newText: "dog",
-      anchorIndex: undefined,
-      spanLength: 3,
     }));
     const result = mut.apply(doc);
     expect(result.success).toBe(true);

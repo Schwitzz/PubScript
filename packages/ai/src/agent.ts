@@ -143,11 +143,15 @@ export class AgentController {
           extraBody: { ...opts.extraBody, ...thinking },
         })) {
           if (chunk.type === "text") {
-            cb.onText?.(chunk.text);
-            buffered.push(chunk);
+            if (chunk.text !== undefined) {
+              cb.onText?.(chunk.text);
+              buffered.push(chunk);
+            }
           } else if (chunk.type === "reasoning") {
-            cb.onReasoning?.(chunk.reasoning);
-            buffered.push(chunk);
+            if (chunk.reasoning !== undefined) {
+              cb.onReasoning?.(chunk.reasoning);
+              buffered.push(chunk);
+            }
           } else if (chunk.type === "done") {
             if (chunk.usage) {
               this.usage = chunk.usage;

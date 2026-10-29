@@ -200,11 +200,14 @@ export function createServerClient(opts: ServerClientOptions): StorageAdapter {
     async saveAISession(s: AISession): Promise<void> {
       await req("POST", `/api/projects/${s.projectId}/ai/sessions`, {
         id: s.id,
-        role: s.role,
-        model: s.model,
-        settings: s.settings,
+        title: s.title,
+        kind: s.kind,
         messages: s.messages,
         suggestions: s.suggestions,
+        notes: s.notes,
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
+        lastMessageAt: s.lastMessageAt,
       });
     },
 

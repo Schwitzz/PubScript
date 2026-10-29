@@ -96,7 +96,8 @@ function mockServerFetch(): typeof fetch {
     }
     m = u.pathname.match(/^\/api\/projects\/([^/]+)\/ai\/sessions$/);
     if (method === "POST" && m) {
-      const s = { id: body.id ?? id(), projectId: m[1]!, role: body.role, model: body.model, settings: body.settings ?? {}, messages: body.messages ?? [], suggestions: body.suggestions ?? [] };
+      const now = new Date().toISOString();
+      const s = { id: body.id ?? id(), projectId: m[1]!, title: body.title ?? "", kind: body.kind ?? "session", messages: body.messages ?? [], suggestions: body.suggestions ?? [], notes: body.notes ?? [], createdAt: body.createdAt ?? now, updatedAt: body.updatedAt ?? now, lastMessageAt: body.lastMessageAt ?? null };
       sessions.set(s.id, s);
       return json({ session: s });
     }
@@ -131,7 +132,8 @@ async function runScenario(adapter: StorageAdapter) {
     edges: [],
   });
   await adapter.saveAISession({
-    id: "sess-1", projectId: project.id, role: "editor", model: "m", settings: {}, messages: [], suggestions: [],
+    id: "sess-1", projectId: project.id, title: "Session", kind: "session",
+    messages: [], suggestions: [], notes: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), lastMessageAt: null,
   });
 
   const unsub = adapter.onEvent(() => {});

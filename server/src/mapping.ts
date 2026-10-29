@@ -1,6 +1,5 @@
 import type {
   AISession,
-  AISessionRole,
   AuditLogEntry,
   Board,
   Book,
@@ -11,6 +10,7 @@ import type {
   PlotBeat,
   Project,
   ProjectMeta,
+  SessionKind,
   User,
   WorldItem,
 } from "@pubscript/core";
@@ -98,12 +98,14 @@ export interface PlotBeatRow {
 export interface AISessionRow {
   id: string;
   project_id: string;
-  role: string;
-  model: string;
-  settings: string;
+  title: string;
+  kind: string;
   messages: string;
   suggestions: string;
+  notes: string;
+  created_at: string;
   updated_at: string;
+  last_message_at: string | null;
 }
 
 // ---- Row -> core types ----
@@ -235,11 +237,14 @@ export function toAISession(r: AISessionRow): AISession {
   return {
     id: r.id,
     projectId: r.project_id,
-    role: r.role as AISessionRole,
-    model: r.model,
-    settings: JSON.parse(r.settings),
+    title: r.title,
+    kind: r.kind as SessionKind,
     messages: JSON.parse(r.messages),
     suggestions: JSON.parse(r.suggestions),
+    notes: JSON.parse(r.notes),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    lastMessageAt: r.last_message_at,
   };
 }
 

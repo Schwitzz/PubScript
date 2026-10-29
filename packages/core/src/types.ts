@@ -211,12 +211,22 @@ export interface Note {
   linkedTo?: string;
 }
 
-export type SuggestionKind =
+/** Editor inline-review suggestion kinds. */
+export type EditorSuggestionKind =
   | "replace"
   | "insert"
   | "delete"
   | "entity-update"
   | "draft";
+
+/** AI suggestion kinds produced by the AI provider layer. */
+export type SuggestionKind =
+  | "brainstorm"
+  | "outline"
+  | "research"
+  | "review"
+  | "expand"
+  | "summarize";
 
 export type SuggestionStatus = "pending" | "accepted" | "rejected" | "pinned";
 
@@ -234,20 +244,81 @@ export interface Suggestion {
   before: string;
   after: string;
   rationale: string;
-  kind: SuggestionKind;
+  kind: EditorSuggestionKind;
   status: SuggestionStatus;
 }
 
-export type AISessionRole = "editor" | "reader" | "publisher" | "co-author";
+/** Kinds of AI-backed sessions. */
+export type SessionKind = "session" | "agent";
 
+/** Role of a message within an AI session. */
+export type AIMessageRole = "system" | "user" | "assistant";
+
+/** A single message in an AI session. */
+export interface AIMessage {
+  id: string;
+  createdAt: string;
+  role: AIMessageRole;
+  content: string;
+}
+
+/** Kind of an AI-generated note. */
+export type NoteKind = "character" | "world" | "plot" | "theme" | "general";
+
+/** Lifecycle status of an AI-generated note. */
+export type NoteStatus = "draft" | "published";
+
+/** An AI-generated note attached to a session. */
+export interface AINote {
+  id: string;
+  sessionId: string;
+  kind: NoteKind;
+  title?: string;
+  body: string;
+  tags?: string[];
+  status: NoteStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Lifecycle status of an AI-generated suggestion. */
+export type AISuggestionStatus =
+  | "pending"
+  | "applied"
+  | "accepted"
+  | "rejected";
+
+/** An AI-generated suggestion attached to a session. */
+export interface AISuggestion {
+  id: string;
+  sessionId: string;
+  createdAt: string;
+  kind: SuggestionKind;
+  title: string;
+  text: string;
+  summary: string;
+  originalText?: string;
+  newText?: string;
+  anchorIndex?: number;
+  spanLength?: number;
+  status: AISuggestionStatus;
+  appliedAt?: string;
+  resolvedAt?: string;
+  resolution?: "accepted" | "rejected";
+}
+
+/** An AI-backed session with its messages, suggestions, and notes. */
 export interface AISession {
   id: string;
   projectId: string;
-  role: AISessionRole;
-  model: string;
-  settings: Record<string, unknown>;
-  messages: Array<{ role: "system" | "user" | "assistant"; content: string }>;
-  suggestions: Suggestion[];
+  title: string;
+  kind: SessionKind;
+  messages: AIMessage[];
+  suggestions: AISuggestion[];
+  notes: AINote[];
+  createdAt: string;
+  updatedAt: string;
+  lastMessageAt: string | null;
 }
 
 /** A reference to a document that can be saved through the adapter. */

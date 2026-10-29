@@ -135,7 +135,7 @@ export class NoteBuilder {
 
     // Extract tags from #word patterns and a leading "tags:" line.
     const tagMatches = [...cleaned.matchAll(/#([\p{L}[\]_][\p{L}[\]0-9 ]{1,20})/gu)];
-    const tags = [...new Set(tagMatches.map((m) => m[1].trim().toLowerCase()))].slice(0, 8);
+    const tags = [...new Set(tagMatches.map((m) => m[1]!.trim().toLowerCase()))].slice(0, 8);
 
     // Drop the title line and any tags line from the body.
     const body = lines

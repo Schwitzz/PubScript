@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AgentController, isRateLimitError } from "./index.js";
-import type { ResolvedProvider } from "./index.js";
+import type { CompletionUsage, ResolvedProvider } from "./index.js";
 
 /** Build a `text/event-stream` Response from a list of SSE event payloads. */
 function sseResponse(events: string[], status = 200): Response {
@@ -78,7 +78,7 @@ describe("AgentController.stream", () => {
       ])) as unknown as typeof fetch;
 
     const agent = new AgentController(config);
-    let seen: (typeof config) | null = null;
+    let seen: CompletionUsage | null = null;
     for await (const chunk of agent.stream([{ role: "user", content: "hi" }])) {
       if (chunk.type === "done" && chunk.usage) {
         seen = chunk.usage;
@@ -132,7 +132,7 @@ describe("AgentController.collect", () => {
 describe("thinking-param mapping", () => {
   it("maps thinking config onto the request body", async () => {
     const calls: Array<RequestInit> = [];
-    globalThis.fetch = ((url: string, init: RequestInit) => {
+    globalThis.fetch = ((_url: string, init: RequestInit) => {
       calls.push(init);
       return Promise.resolve(
         sseResponse([JSON.stringify({ choices: [{ delta: { content: "ok" } }] })]),

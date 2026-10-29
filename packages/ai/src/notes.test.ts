@@ -97,7 +97,7 @@ describe("NoteBuilder", () => {
 
     const init = calls[0] as RequestInit;
     const body = JSON.parse(init.body as string) as Record<string, unknown>;
-    const messages = body.messages as Array<{ content: string }>;
+    const messages = body.messages as Array<{ content: string; role?: string }>;
     const system = messages.find((m) => m.role === "system")?.content ?? "";
     expect(system).toContain("The Stolen Relic");
   });

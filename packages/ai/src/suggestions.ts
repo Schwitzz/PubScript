@@ -164,7 +164,7 @@ export class SuggestionBuilder {
     const cleaned = text.trim();
     const firstLine = cleaned.split(/\r?\n/).find((l) => l.trim().length > 0) ?? "";
     const title = firstLine.replace(/^#+\s*/, "").trim().slice(0, 120) || `${kind} suggestion`;
-    const summary = cleaned.split(/\r?\n\r?\n/)[0].replace(/^#+\s*/, "").trim().slice(0, 300);
+    const summary = cleaned.split(/\r?\n\r?\n/)[0]!.replace(/^#+\s*/, "").trim().slice(0, 300);
     return { title, summary, text: cleaned };
   }
 }
