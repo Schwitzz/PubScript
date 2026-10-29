@@ -1,10 +1,15 @@
-import { ulid } from "ulid";
+import { monotonicFactory } from "ulid";
 
 const ULID_REGEX = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
 
+// Monotonic factory: guarantees that successive calls produce ULIDs that sort
+// in creation order even within the same millisecond. This is important for
+// tiebreakers that rely on ULID ordering (e.g. reverse-chronological lists).
+const monotonicUlid = monotonicFactory();
+
 /** Generate a monotonic ULID. */
 export function createUlid(): string {
-  return ulid();
+  return monotonicUlid();
 }
 
 /** Validate a ULID string. */

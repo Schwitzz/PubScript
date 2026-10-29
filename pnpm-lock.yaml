@@ -90,6 +90,9 @@ importers:
       '@pubscript/core':
         specifier: workspace:*
         version: link:../core
+      dexie:
+        specifier: ^4.0.11
+        version: 4.4.7
     devDependencies:
       '@types/node':
         specifier: ^22.10.2

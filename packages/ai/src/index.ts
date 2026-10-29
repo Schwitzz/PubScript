@@ -25,6 +25,39 @@ export {
 } from "./client.js";
 export type { MeasuredBudget, StreamResult } from "./client.js";
 
+// Agent orchestration (CHUNK #9)
+export {
+  AgentController,
+  isRateLimitError,
+  DEFAULT_MAX_RETRIES,
+  DEFAULT_RETRY_BACKOFF_MS,
+} from "./agent.js";
+export type { AgentStatus, AgentCallbacks, AgentOptions } from "./agent.js";
+
+// Suggestion + note builders
+export { SuggestionBuilder } from "./suggestions.js";
+export type {
+  SuggestionKind,
+  SuggestionContext,
+  SuggestionPrompt,
+  SuggestionResult,
+} from "./suggestions.js";
+
+export { NoteBuilder } from "./notes.js";
+export type { NoteKind, NoteContext, NotePrompt, NoteResult } from "./notes.js";
+
+// Suggestion mutation (apply/revert)
+export { SuggestionMutation } from "./suggestion-mutation.js";
+export type { MutationResult } from "./suggestion-mutation.js";
+
+// AIStore — session/message/suggestion/note persistence (CHUNK #9)
+export {
+  AIStore,
+  createIndexedDBPersistence,
+  createInMemoryPersistence,
+} from "./ai-session.js";
+export type { AISessionPersistence, SessionRow } from "./ai-session.js";
+
 // Provider adapters + factory
 export { getProvider } from "./providers/adapters.js";
 
