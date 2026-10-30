@@ -79,6 +79,8 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
   const flushAutosave = useProjectStore((s) => s.flushAutosave);
   const autosave = useProjectStore((s) => s.autosave);
   const entities = useProjectStore((s) => s.entities);
+  const highlightedLine = useProjectStore((s) => s.highlightedLine);
+  const docExternalRev = useProjectStore((s) => s.docExternalRev);
 
   const fontFamily = useSettings((st) => st.fontFamily);
   const fontSize = useSettings((st) => st.fontSize);
@@ -129,12 +131,35 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
 
   const check = useCheckService({ editor });
 
-  // Sync content when the active chapter changes.
+  // Sync content when the active chapter changes or when an AI suggestion edit is applied.
   useEffect(() => {
     if (!editor || !chapter) return;
     editor.commands.setContent(chapter.doc, { emitUpdate: false });
     editor.commands.focus();
-  }, [editor, chapter?.id]);
+  }, [editor, chapter?.id, docExternalRev]);
+
+  // Highlight a specific 1-based line block in the editor when an AI suggestion targets it.
+  useEffect(() => {
+    const editorDom = editorDomRef.current;
+    if (!editorDom) return undefined;
+    const pmRoot = editorDom.querySelector(".ProseMirror");
+    if (!pmRoot) return undefined;
+
+    const children = Array.from(pmRoot.children) as HTMLElement[];
+    children.forEach((el) => el.classList.remove("ps-ai-line-highlight"));
+
+    if (highlightedLine != null && highlightedLine >= 1 && highlightedLine <= children.length) {
+      const targetEl = children[highlightedLine - 1];
+      if (targetEl) {
+        targetEl.classList.add("ps-ai-line-highlight");
+        targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }
+
+    return () => {
+      children.forEach((el) => el.classList.remove("ps-ai-line-highlight"));
+    };
+  }, [highlightedLine, docExternalRev, chapter?.id]);
 
   // Focus mode: dim every top-level block in .ProseMirror except the one
   // containing the active cursor selection.
@@ -831,7 +856,7 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
       {/* Main Editor Body + Context Rail */}
       <div className="ps-writing-body">
         <div
-          className={`ps-editor-scroll${focusMode ? " ps-editor-focus" : ""}${showLineNumbers ? " ps-editor-linenumbers" : ""}${firstLineIndent ? " ps-editor-indent" : ""}`}
+          className={`ps-editor-scroll${focusMode ? " ps-editor-focus" : ""}${showLineNumbers || highlightedLine != null ? " ps-editor-linenumbers" : ""}${firstLineIndent ? " ps-editor-indent" : ""}`}
         >
           <div className="ps-editor-writing">
             <div className="ps-editor" ref={editorDomRef}>

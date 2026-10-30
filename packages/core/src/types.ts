@@ -299,14 +299,16 @@ export interface AISuggestion {
   title: string;
   text: string;
   summary: string;
-  originalText?: string;
-  newText?: string;
-  anchorIndex?: number;
-  spanLength?: number;
+  lineNumber?: number | undefined;
+  chapterId?: string | undefined;
+  originalText?: string | undefined;
+  newText?: string | undefined;
+  anchorIndex?: number | undefined;
+  spanLength?: number | undefined;
   status: AISuggestionStatus;
-  appliedAt?: string;
-  resolvedAt?: string;
-  resolution?: "accepted" | "rejected";
+  appliedAt?: string | undefined;
+  resolvedAt?: string | undefined;
+  resolution?: "accepted" | "rejected" | undefined;
 }
 
 /** An AI-backed session with its messages, suggestions, and notes. */

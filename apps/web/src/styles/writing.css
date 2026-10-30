@@ -246,6 +246,20 @@
   transition: opacity 0.08s ease;
 }
 
+/* AI suggestion line highlight on the writing canvas */
+.ProseMirror > .ps-ai-line-highlight {
+  background: color-mix(in srgb, var(--ps-accent) 20%, transparent);
+  outline: 2px solid var(--ps-accent);
+  outline-offset: 4px;
+  border-radius: 6px;
+  transition: background 0.2s ease, outline 0.2s ease;
+}
+.ps-editor-linenumbers .ProseMirror > .ps-ai-line-highlight::before {
+  color: var(--ps-accent);
+  font-weight: 700;
+  opacity: 1;
+}
+
 /* Status bar */
 .ps-writing-status {
   display: flex;

@@ -57,26 +57,11 @@ export function Sidebar({ nav }: SidebarProps) {
           style={{ cursor: "pointer" }}
           title="PubScript"
         >
-          {navCollapsed ? (
-            <img
-              src="/logo.svg"
-              alt="PubScript"
-              className="ps-sidebar-logo-icon"
-            />
-          ) : (
-            <div className="ps-sidebar-brand">
-              <img
-                src="/logo.svg"
-                alt="PubScript"
-                className="ps-sidebar-logo-img"
-              />
-              <img
-                src="/logo-lockup.svg"
-                alt="PubScript"
-                className="ps-sidebar-logo-lockup"
-              />
-            </div>
-          )}
+          <img
+            src="/logo.svg"
+            alt="PubScript"
+            className="ps-sidebar-logo-only"
+          />
         </div>
         <button
           type="button"

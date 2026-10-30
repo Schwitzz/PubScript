@@ -69,6 +69,8 @@ interface ProjectStore {
   activeBookId: string | null;
   chapters: Chapter[];
   activeChapterId: string | null;
+  highlightedLine: number | null;
+  docExternalRev: number;
   status: "idle" | "loading" | "ready";
   error: string | null;
   autosave: AutosaveState;
@@ -109,6 +111,15 @@ interface ProjectStore {
   scheduleSave: (ref: DocumentRef) => void;
   /** Flush any pending save immediately (beforeunload / chapter switch). */
   flushAutosave: () => void;
+  /** Highlight a 1-based line number on the writing surface (or null to clear). */
+  setHighlightedLine: (line: number | null) => void;
+  /** Apply an AI suggestion edit to a 1-based line number in the active chapter. */
+  applyLineEdit: (opts: {
+    chapterId?: string;
+    lineNumber?: number;
+    originalText?: string;
+    newText: string;
+  }) => Promise<boolean>;
 
   // --- entity actions ---
   loadEntities: (kind?: string) => Promise<void>;
@@ -192,6 +203,8 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
     activeBookId: null,
     chapters: [],
     activeChapterId: null,
+    highlightedLine: null,
+    docExternalRev: 0,
     status: "idle",
     error: null,
     autosave: { dirty: false, saving: false, lastSavedAt: null, status: "saved" },
@@ -522,6 +535,99 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
       if (autosave) {
         void autosave.flush();
       }
+    },
+
+    setHighlightedLine: (line) => {
+      set({ highlightedLine: line });
+    },
+
+    applyLineEdit: async ({ chapterId, lineNumber, originalText, newText }) => {
+      const { adapter, project, chapters, activeChapterId } = get();
+      if (!adapter || !project) return false;
+      const targetId = chapterId ?? activeChapterId ?? chapters[0]?.id;
+      const targetChapter = chapters.find((c) => c.id === targetId);
+      if (!targetChapter) return false;
+
+      const blocks = Array.isArray(targetChapter.doc.content)
+        ? targetChapter.doc.content.map((b) => ({ ...b }))
+        : [];
+      if (blocks.length === 0) return false;
+
+      const extractBlockText = (b: Record<string, unknown>): string => {
+        const parts: string[] = [];
+        const walk = (n: Record<string, unknown>) => {
+          if (typeof n.text === "string") parts.push(n.text);
+          if (Array.isArray(n.content)) {
+            for (const c of n.content) {
+              if (c && typeof c === "object") walk(c as Record<string, unknown>);
+            }
+          }
+        };
+        walk(b);
+        return parts.join("");
+      };
+
+      let targetIndex =
+        lineNumber != null && lineNumber >= 1 && lineNumber <= blocks.length
+          ? lineNumber - 1
+          : -1;
+
+      if (originalText && originalText.trim()) {
+        const needle = originalText.trim();
+        if (
+          targetIndex === -1 ||
+          !extractBlockText(blocks[targetIndex]! as unknown as Record<string, unknown>).includes(needle)
+        ) {
+          const foundIdx = blocks.findIndex((b) =>
+            extractBlockText(b as unknown as Record<string, unknown>).includes(needle),
+          );
+          if (foundIdx !== -1) targetIndex = foundIdx;
+        }
+      }
+
+      if (targetIndex === -1) {
+        targetIndex = 0;
+      }
+
+      const oldBlock = blocks[targetIndex]! as unknown as Record<string, unknown>;
+      const oldFullText = extractBlockText(oldBlock);
+      const updatedLineText =
+        originalText &&
+        originalText.trim() &&
+        oldFullText.includes(originalText.trim()) &&
+        oldFullText.trim() !== originalText.trim()
+          ? oldFullText.replace(originalText.trim(), newText)
+          : newText;
+
+      blocks[targetIndex] = {
+        ...blocks[targetIndex]!,
+        type: (oldBlock.type as string) || "paragraph",
+        content: [{ type: "text", text: updatedLineText }],
+      };
+
+      const nextDoc = {
+        ...targetChapter.doc,
+        content: blocks,
+      };
+
+      await adapter.saveDocument({
+        id: targetChapter.id,
+        projectId: project.id,
+        bookId: targetChapter.bookId,
+        title: targetChapter.title,
+        doc: nextDoc,
+        rev: targetChapter.rev,
+      });
+
+      set((state) => ({
+        activeChapterId: targetChapter.id,
+        highlightedLine: targetIndex + 1,
+        docExternalRev: state.docExternalRev + 1,
+        chapters: state.chapters.map((c) =>
+          c.id === targetChapter.id ? { ...c, doc: nextDoc, rev: c.rev + 1 } : c,
+        ),
+      }));
+      return true;
     },
 
     loadEntities: async (kind) => {
