@@ -6,6 +6,7 @@ import {
   type AppSettings,
 } from "../store/settings.js";
 import { api } from "../api.js";
+import { DirectoryBrowserModal } from "./DirectoryBrowserModal.js";
 import {
   Select,
   Button,
@@ -18,6 +19,34 @@ import {
   type ThemeId,
 } from "@pubscript/ui";
 import type { ProviderKind, ThinkingEffort } from "@pubscript/ai";
+
+type SettingsTab = "appearance" | "writing" | "ai" | "server";
+
+const ACCENT_PRESETS = [
+  "#7c8bf5",
+  "#9d7bff",
+  "#3b6ef6",
+  "#88c0d0",
+  "#52c48c",
+  "#33ff9b",
+  "#d98a4e",
+  "#b5793a",
+  "#ff4fd8",
+  "#f16d7a",
+  "#f0b754",
+];
+
+const TEXT_COLOR_PRESETS = [
+  { label: "Soft White", color: "#e6e8ee" },
+  { label: "Pure White", color: "#ffffff" },
+  { label: "Warm Cream", color: "#f2e8df" },
+  { label: "Lavender Mist", color: "#e8e6ff" },
+  { label: "Terminal Green", color: "#33ff9b" },
+  { label: "Amber Phosphor", color: "#ffb84d" },
+  { label: "Charcoal Ink", color: "#2c2720" },
+  { label: "Deep Slate", color: "#1a202c" },
+  { label: "Vintage Sepia", color: "#362819" },
+];
 
 export function Settings() {
   const s = useSettings();
@@ -32,12 +61,17 @@ export function Settings() {
   const probeProviderModels = useSettings((st) => st.probeProviderModels);
   const reset = useSettings((st) => st.reset);
 
+  const [activeTab, setActiveTab] = useState<SettingsTab>("appearance");
   const [selectedProviderId, setSelectedProviderId] = useState<string>(s.activeProviderId);
   const [selectedAgentId, setSelectedAgentId] = useState<string>(s.activeAgentId);
   const [probing, setProbing] = useState(false);
 
-  // Server settings state
+  // Server & Project Directory state
   const [portDraft, setPortDraft] = useState<string>(String(s.serverPort));
+  const [projectDirDraft, setProjectDirDraft] = useState<string>(
+    s.projectDirectory || "~/Documents/PubScript",
+  );
+  const [browseProjectDirOpen, setBrowseProjectDirOpen] = useState<boolean>(false);
   const [serverOnline, setServerOnline] = useState<boolean>(false);
   const [activeRunningPort, setActiveRunningPort] = useState<number | null>(null);
   const [savingServerCfg, setSavingServerCfg] = useState<boolean>(false);
@@ -50,10 +84,14 @@ export function Settings() {
       setActiveRunningPort(res.activePort ?? res.port);
       if (res.online) {
         setPortDraft(String(res.port));
+        if (res.projectDirectory) {
+          setProjectDirDraft(res.projectDirectory);
+        }
         set({
           serverEnabled: res.enabled,
           serverPort: res.port,
           serverStartOnBoot: res.startOnBoot,
+          ...(res.projectDirectory ? { projectDirectory: res.projectDirectory } : {}),
         });
       }
     });
@@ -61,6 +99,29 @@ export function Settings() {
       cancelled = true;
     };
   }, []);
+
+  const currentProvider =
+    s.aiProviders.find((p) => p.id === selectedProviderId) ?? s.aiProviders[0]!;
+  const currentAgent =
+    s.aiAgents.find((a) => a.id === selectedAgentId) ?? s.aiAgents[0]!;
+
+  const activeThemeDefaultText =
+    THEME_TOKENS[s.theme]?.css["--ps-text"] ?? "#e6e8ee";
+  const activeThemeDefaultAccent =
+    THEME_TOKENS[s.theme]?.css["--ps-accent"] ?? "#7c8bf5";
+
+  const handleSaveProjectDirectory = async (dirPath?: string) => {
+    const target = (dirPath ?? projectDirDraft).trim() || "~/Documents/PubScript";
+    setProjectDirDraft(target);
+    set({ projectDirectory: target });
+    setSavingServerCfg(true);
+    try {
+      await api.updateServerConfig({ projectDirectory: target }, s.serverPort);
+      toast.success(`Main project directory set to ${target}`);
+    } finally {
+      setSavingServerCfg(false);
+    }
+  };
 
   const handleToggleServerEnabled = async (enabled: boolean) => {
     set({ serverEnabled: enabled });
@@ -112,11 +173,6 @@ export function Settings() {
     }
   };
 
-  const currentProvider =
-    s.aiProviders.find((p) => p.id === selectedProviderId) ?? s.aiProviders[0]!;
-  const currentAgent =
-    s.aiAgents.find((a) => a.id === selectedAgentId) ?? s.aiAgents[0]!;
-
   const handleProbeModels = async () => {
     if (!currentProvider) return;
     setProbing(true);
@@ -166,563 +222,865 @@ export function Settings() {
     const def = DEFAULT_AI_AGENTS.find((a) => a.id === currentAgent.id);
     if (def) {
       updateAgent(currentAgent.id, {
-        systemPrompt: def.systemPrompt,
         temperature: def.temperature,
         contextWindow: def.contextWindow,
         maxTokens: def.maxTokens,
         thinkingEnabled: def.thinkingEnabled,
+        thinkingEffort: def.thinkingEffort,
+        systemPrompt: def.systemPrompt,
       });
-      toast.info(`Reset ${currentAgent.name} to default settings`);
+      toast.info(`Reset ${def.name} to default settings`);
     }
   };
 
   return (
-    <div className="ps-page-container">
-      <div style={{ marginBottom: 24 }}>
-        <h1 className="heading">Settings</h1>
-        <p className="muted">
-          Configure appearance, UI density, AI providers &amp; agents, and writing preferences.
-          Typography, line numbers, and formatting are managed directly on the Write toolbar.
-        </p>
+    <section className="ps-content ps-page-container" aria-label="Settings">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, flexWrap: "wrap", gap: 10 }}>
+        <h2 style={{ margin: 0 }}>Settings</h2>
+        <div className="ps-tabs" role="tablist" aria-label="Settings Categories" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {(
+            [
+              { id: "appearance", label: "🎨 Appearance & Themes" },
+              { id: "writing", label: "📁 Projects & Writing" },
+              { id: "ai", label: "✨ AI Providers & Agents" },
+              { id: "server", label: "🖧 Server & System" },
+            ] as const
+          ).map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setActiveTab(tab.id)}
+                style={{
+                  padding: "7px 14px",
+                  borderRadius: 8,
+                  border: isActive
+                    ? "1.5px solid var(--ps-accent)"
+                    : "1px solid var(--ps-border)",
+                  background: isActive
+                    ? "color-mix(in srgb, var(--ps-accent) 16%, var(--ps-surface-2))"
+                    : "var(--ps-surface)",
+                  color: "var(--ps-text)",
+                  fontWeight: isActive ? 600 : 500,
+                  fontSize: 13,
+                  cursor: "pointer",
+                }}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {/* APPEARANCE */}
-      <div className="ps-settings-group">
-        <h3>Appearance &amp; Layout</h3>
+      {/* TAB 1: APPEARANCE & THEMES */}
+      {activeTab === "appearance" && (
+        <div className="ps-settings-group">
+          <h3>Appearance &amp; Themes</h3>
 
-        <div className="ps-settings-row">
-          <div>
-            <div className="ps-settings-label">Theme</div>
-            <div className="ps-settings-desc">
-              Choose a color theme for the studio. UI typography is locked to System Sans.
+          <div className="ps-settings-row">
+            <div>
+              <div className="ps-settings-label">Theme</div>
+              <div className="ps-settings-desc">
+                Choose from 10 studio palettes crafted for long-form writing.
+              </div>
             </div>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
             <Select
-              aria-label="Theme"
               value={s.theme}
               onChange={(e) => setTheme(e.target.value as ThemeId)}
-              options={THEME_IDS.map((id) => ({ value: id, label: THEME_LABELS[id] }))}
+              options={THEME_IDS.map((id) => ({
+                value: id,
+                label: THEME_LABELS[id],
+              }))}
             />
-            <div className="ps-swatches">
+          </div>
+
+          <div className="ps-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
+            <div>
+              <div className="ps-settings-label">Theme Palettes</div>
+              <div className="ps-settings-desc">
+                Click any theme card to apply its background, surface, border, and default accent/text tokens.
+              </div>
+            </div>
+            <div className="ps-theme-swatch-grid">
               {THEME_IDS.map((id) => {
-                const tokens = THEME_TOKENS[id].css;
+                const tok = THEME_TOKENS[id]!;
                 const isActive = s.theme === id;
                 return (
                   <button
                     key={id}
                     type="button"
-                    className={`ps-swatch${isActive ? " is-active" : ""}`}
-                    style={{
-                      background: tokens["--ps-bg"],
-                      borderColor: isActive ? tokens["--ps-accent"] : tokens["--ps-border"],
-                      color: tokens["--ps-text"],
-                    }}
-                    title={THEME_LABELS[id]}
+                    className={`ps-theme-swatch-card${isActive ? " is-active" : ""}`}
                     onClick={() => setTheme(id)}
+                    style={{
+                      background: tok.css["--ps-surface"],
+                      color: tok.css["--ps-text"],
+                      borderColor: isActive
+                        ? tok.css["--ps-accent"]
+                        : tok.css["--ps-border"],
+                    }}
                   >
-                    <span
-                      className="ps-swatch-accent"
-                      style={{ background: tokens["--ps-accent"] }}
-                    />
-                    <span className="ps-swatch-label">{THEME_LABELS[id]}</span>
+                    <div className="ps-theme-swatch-title">
+                      <span>{tok.label}</span>
+                      {isActive && <span>✓</span>}
+                    </div>
+                    <div className="ps-theme-swatch-dots">
+                      <span
+                        title="Background"
+                        style={{ background: tok.css["--ps-bg"] }}
+                      />
+                      <span
+                        title="Surface"
+                        style={{ background: tok.css["--ps-surface-2"] }}
+                      />
+                      <span
+                        title="Accent"
+                        style={{ background: tok.css["--ps-accent"] }}
+                      />
+                      <span
+                        title="Text"
+                        style={{ background: tok.css["--ps-text"] }}
+                      />
+                    </div>
                   </button>
                 );
               })}
             </div>
           </div>
-        </div>
 
-        <div className="ps-settings-row">
-          <div>
-            <div className="ps-settings-label">UI Density</div>
-            <div className="ps-settings-desc">
-              Adjust padding, row height, and control spacing across all panels.
-            </div>
-          </div>
-          <Select
-            aria-label="Density"
-            value={s.density}
-            onChange={(e) => set({ density: e.target.value as Density })}
-            options={[
-              { value: "compact", label: "Compact (High density)" },
-              { value: "comfortable", label: "Comfortable (Standard spacing)" },
-            ]}
-          />
-        </div>
-      </div>
-
-      {/* AI PROVIDERS & AGENTS */}
-      <div className="ps-settings-group">
-        <h3>AI Providers &amp; Connection</h3>
-
-        <div className="ps-ai-settings-card">
-          <div className="ps-ai-settings-top">
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <Select
-                label="Select Provider to Configure"
-                value={currentProvider.id}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  setSelectedProviderId(id);
-                  const prov = s.aiProviders.find((p) => p.id === id);
-                  if (prov) {
-                    set({ activeProviderId: prov.id, activeModel: prov.defaultModel });
-                  }
-                }}
-                options={s.aiProviders.map((p) => ({
-                  value: p.id,
-                  label: `${p.name} (${p.kind})`,
-                }))}
-              />
-            </div>
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <Button variant="secondary" size="sm" onClick={() => void handleProbeModels()} disabled={probing}>
-                {probing ? "Loading…" : "↻ Load / Detect Models"}
-              </Button>
-              <Button variant="secondary" size="sm" onClick={handleAddProvider}>
-                + Add Provider
-              </Button>
-              {s.aiProviders.length > 1 && (
-                <Button
-                  variant="danger"
-                  size="sm"
-                  onClick={() => {
-                    deleteProvider(currentProvider.id);
-                    toast.info("Provider removed");
-                  }}
-                >
-                  Delete
-                </Button>
-              )}
-            </div>
-          </div>
-
-          <div className="ps-ai-settings-grid">
-            <Input
-              label="Provider Display Name"
-              value={currentProvider.name}
-              onChange={(e) => updateProvider(currentProvider.id, { name: e.target.value })}
-            />
-            <Select
-              label="Adapter Protocol"
-              value={currentProvider.kind}
-              onChange={(e) =>
-                updateProvider(currentProvider.id, { kind: e.target.value as ProviderKind })
-              }
-              options={[
-                { value: "openai-compatible", label: "OpenAI-Compatible (Ollama, llama.cpp, LM Studio, OpenAI)" },
-                { value: "anthropic", label: "Anthropic (Claude)" },
-                { value: "google", label: "Google (Gemini)" },
-                { value: "openrouter", label: "OpenRouter" },
-              ]}
-            />
-            <Input
-              label="API Base URL"
-              placeholder="http://localhost:11434/v1"
-              value={currentProvider.baseUrl}
-              onChange={(e) => updateProvider(currentProvider.id, { baseUrl: e.target.value })}
-            />
-            <Input
-              label="API Key (optional for local servers)"
-              type="password"
-              placeholder="sk-..."
-              value={currentProvider.apiKey}
-              onChange={(e) => updateProvider(currentProvider.id, { apiKey: e.target.value })}
-            />
-            <Input
-              label="Default Model ID"
-              placeholder="e.g. llama3.2, gpt-4o, claude-3-7-sonnet-latest"
-              value={currentProvider.defaultModel}
-              onChange={(e) => {
-                const model = e.target.value;
-                const models = currentProvider.models.includes(model)
-                  ? currentProvider.models
-                  : [model, ...currentProvider.models].filter(Boolean);
-                updateProvider(currentProvider.id, { defaultModel: model, models });
-                if (s.activeProviderId === currentProvider.id) {
-                  set({ activeModel: model });
-                }
-              }}
-            />
-            <Input
-              label="Available Models (comma-separated)"
-              value={currentProvider.models.join(", ")}
-              onChange={(e) => {
-                const models = e.target.value
-                  .split(",")
-                  .map((m) => m.trim())
-                  .filter(Boolean);
-                updateProvider(currentProvider.id, {
-                  models: models.length > 0 ? models : [currentProvider.defaultModel],
-                });
-              }}
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* AI AGENTS */}
-      <div className="ps-settings-group">
-        <h3>AI Agents &amp; Role Prompts</h3>
-
-        <div className="ps-ai-settings-card">
-          <div className="ps-ai-settings-top">
-            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-              <Select
-                label="Select Agent to Edit"
-                value={currentAgent.id}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  setSelectedAgentId(id);
-                  set({ activeAgentId: id });
-                }}
-                options={s.aiAgents.map((a) => ({
-                  value: a.id,
-                  label: `${a.name} (${a.role})`,
-                }))}
-              />
-              <Badge variant="accent">{`Temp: ${currentAgent.temperature}`}</Badge>
-              <Badge variant="neutral">{`Ctx: ${currentAgent.contextWindow.toLocaleString()} tok`}</Badge>
-            </div>
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              {DEFAULT_AI_AGENTS.some((a) => a.id === currentAgent.id) && (
-                <Button variant="secondary" size="sm" onClick={handleResetAgentPrompt}>
-                  Reset Defaults
-                </Button>
-              )}
-              <Button variant="secondary" size="sm" onClick={handleAddAgent}>
-                + New Agent
-              </Button>
-              {!DEFAULT_AI_AGENTS.some((a) => a.id === currentAgent.id) && (
-                <Button
-                  variant="danger"
-                  size="sm"
-                  onClick={() => {
-                    deleteAgent(currentAgent.id);
-                    toast.info("Agent deleted");
-                  }}
-                >
-                  Delete Agent
-                </Button>
-              )}
-            </div>
-          </div>
-
-          <div className="ps-ai-settings-grid">
-            <Input
-              label="Agent Name"
-              value={currentAgent.name}
-              onChange={(e) => updateAgent(currentAgent.id, { name: e.target.value })}
-            />
-            <div className="ps-field">
-              <label className="ps-field-label">
-                Temperature ({currentAgent.temperature.toFixed(2)})
-              </label>
-              <input
-                type="range"
-                min="0"
-                max="2"
-                step="0.05"
-                value={currentAgent.temperature}
-                onChange={(e) =>
-                  updateAgent(currentAgent.id, { temperature: Number(e.target.value) })
-                }
-              />
-              <span className="ps-field-hint">
-                Lower (0.2) = precise editing · Higher (0.8+) = creative brainstorming
-              </span>
-            </div>
-            <Select
-              label="Context Window (ctx tokens)"
-              value={String(currentAgent.contextWindow)}
-              onChange={(e) =>
-                updateAgent(currentAgent.id, { contextWindow: Number(e.target.value) })
-              }
-              options={[
-                { value: "4096", label: "4,096 tokens (4K)" },
-                { value: "8192", label: "8,192 tokens (8K)" },
-                { value: "16384", label: "16,384 tokens (16K)" },
-                { value: "32768", label: "32,768 tokens (32K)" },
-                { value: "65536", label: "65,536 tokens (64K)" },
-                { value: "131072", label: "131,072 tokens (128K)" },
-              ]}
-            />
-            <Select
-              label="Max Output Tokens"
-              value={String(currentAgent.maxTokens)}
-              onChange={(e) =>
-                updateAgent(currentAgent.id, { maxTokens: Number(e.target.value) })
-              }
-              options={[
-                { value: "512", label: "512 tokens" },
-                { value: "1024", label: "1,024 tokens" },
-                { value: "2048", label: "2,048 tokens" },
-                { value: "4096", label: "4,096 tokens" },
-                { value: "8192", label: "8,192 tokens" },
-              ]}
-            />
-            <div className="ps-field">
-              <label className="ps-field-label">Extended Thinking / Reasoning</label>
-              <label style={{ display: "flex", alignItems: "center", gap: 8, paddingTop: 6 }}>
+          {/* ACCENT COLOR PICKER */}
+          <div className="ps-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+              <div>
+                <div className="ps-settings-label">Accent Color</div>
+                <div className="ps-settings-desc">
+                  Pick a preset swatch or choose any custom highlight/accent color.
+                </div>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <input
-                  type="checkbox"
-                  checked={currentAgent.thinkingEnabled}
-                  onChange={(e) =>
-                    updateAgent(currentAgent.id, { thinkingEnabled: e.target.checked })
-                  }
+                  type="color"
+                  aria-label="Custom accent color picker"
+                  value={s.accentColor.startsWith("#") && s.accentColor.length === 7 ? s.accentColor : activeThemeDefaultAccent}
+                  onChange={(e) => set({ accentColor: e.target.value })}
+                  style={{
+                    width: 36,
+                    height: 32,
+                    padding: 2,
+                    borderRadius: 6,
+                    border: "1px solid var(--ps-border)",
+                    background: "var(--ps-surface-2)",
+                    cursor: "pointer",
+                  }}
                 />
-                <span>Enable reasoning tokens for supported models</span>
-              </label>
+                <input
+                  type="text"
+                  className="ps-input"
+                  value={s.accentColor}
+                  onChange={(e) => set({ accentColor: e.target.value })}
+                  style={{ width: 100, fontFamily: "var(--ps-font-mono)", fontSize: 12.5 }}
+                  placeholder="#7c8bf5"
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => set({ accentColor: activeThemeDefaultAccent })}
+                >
+                  Theme Default
+                </Button>
+              </div>
             </div>
-            {currentAgent.thinkingEnabled && (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {ACCENT_PRESETS.map((color) => {
+                const selected = s.accentColor.toLowerCase() === color.toLowerCase();
+                return (
+                  <button
+                    key={color}
+                    type="button"
+                    title={`Accent ${color}`}
+                    onClick={() => set({ accentColor: color })}
+                    style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: "50%",
+                      background: color,
+                      border: selected ? "3px solid var(--ps-text)" : "2px solid var(--ps-border)",
+                      cursor: "pointer",
+                      boxShadow: selected ? "0 0 0 2px var(--ps-bg)" : "none",
+                    }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          {/* TEXT COLOR PICKER */}
+          <div className="ps-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+              <div>
+                <div className="ps-settings-label">Text Color</div>
+                <div className="ps-settings-desc">
+                  Customize the primary manuscript &amp; UI text color, or use the active theme&rsquo;s default text color.
+                </div>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <input
+                  type="color"
+                  aria-label="Custom text color picker"
+                  value={
+                    s.textColor && s.textColor.startsWith("#") && s.textColor.length === 7
+                      ? s.textColor
+                      : activeThemeDefaultText
+                  }
+                  onChange={(e) => set({ textColor: e.target.value })}
+                  style={{
+                    width: 36,
+                    height: 32,
+                    padding: 2,
+                    borderRadius: 6,
+                    border: "1px solid var(--ps-border)",
+                    background: "var(--ps-surface-2)",
+                    cursor: "pointer",
+                  }}
+                />
+                <input
+                  type="text"
+                  className="ps-input"
+                  value={s.textColor || activeThemeDefaultText}
+                  onChange={(e) => set({ textColor: e.target.value })}
+                  style={{ width: 100, fontFamily: "var(--ps-font-mono)", fontSize: 12.5 }}
+                  placeholder={activeThemeDefaultText}
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => set({ textColor: "" })}
+                >
+                  Theme Default
+                </Button>
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {TEXT_COLOR_PRESETS.map((preset) => {
+                const effectiveText = (s.textColor || activeThemeDefaultText).toLowerCase();
+                const selected = effectiveText === preset.color.toLowerCase();
+                return (
+                  <button
+                    key={preset.color}
+                    type="button"
+                    title={`${preset.label} (${preset.color})`}
+                    onClick={() => set({ textColor: preset.color })}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      padding: "4px 10px",
+                      borderRadius: 999,
+                      background: "var(--ps-surface-2)",
+                      color: "var(--ps-text)",
+                      border: selected ? "2px solid var(--ps-accent)" : "1px solid var(--ps-border)",
+                      fontSize: 12,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: 14,
+                        height: 14,
+                        borderRadius: "50%",
+                        background: preset.color,
+                        border: "1px solid var(--ps-border)",
+                      }}
+                    />
+                    <span>{preset.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="ps-settings-row">
+            <div>
+              <div className="ps-settings-label">Density</div>
+              <div className="ps-settings-desc">Control UI spacing across sidebars, toolbars, and tables.</div>
+            </div>
+            <Select
+              value={s.density}
+              onChange={(e) => set({ density: e.target.value as Density })}
+              options={[
+                { value: "comfortable", label: "Comfortable" },
+                { value: "compact", label: "Compact" },
+              ]}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: PROJECTS & WRITING */}
+      {activeTab === "writing" && (
+        <div className="ps-settings-group">
+          <h3>Projects &amp; Writing</h3>
+
+          <div className="ps-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
+            <div>
+              <div className="ps-settings-label">Main Project Directory</div>
+              <div className="ps-settings-desc">
+                Default folder on your machine for projects, backups, and manuscript exports.
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <input
+                type="text"
+                className="ps-input"
+                style={{ flex: 1, minWidth: 240, fontFamily: "var(--ps-font-mono)", fontSize: 12.5 }}
+                value={projectDirDraft}
+                onChange={(e) => setProjectDirDraft(e.target.value)}
+                placeholder="~/Documents/PubScript"
+                aria-label="Main project directory"
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setBrowseProjectDirOpen(true)}
+              >
+                📁 Browse…
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={savingServerCfg}
+                onClick={() => void handleSaveProjectDirectory()}
+              >
+                Save Directory
+              </Button>
+            </div>
+          </div>
+
+          <div className="ps-settings-row">
+            <div>
+              <div className="ps-settings-label">Word count goal</div>
+              <div className="ps-settings-desc">Target length for your manuscript.</div>
+            </div>
+            <Select
+              value={String(s.wordCountGoal)}
+              onChange={(e) => set({ wordCountGoal: Number(e.target.value) })}
+              options={[20_000, 40_000, 60_000, 80_000, 100_000, 120_000, 150_000].map((n) => ({
+                value: String(n),
+                label: `${(n / 1000).toFixed(0)},000 words`,
+              }))}
+            />
+          </div>
+
+          <div className="ps-settings-row">
+            <div>
+              <div className="ps-settings-label">Auto-save</div>
+              <div className="ps-settings-desc">
+                Persist manuscript changes automatically and record autosave revisions in the sidebar.
+              </div>
+            </div>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input
+                type="checkbox"
+                checked={s.autoSave}
+                onChange={(e) => set({ autoSave: e.target.checked })}
+              />
+              <span style={{ fontSize: 13 }}>{s.autoSave ? "Enabled" : "Disabled"}</span>
+            </label>
+          </div>
+
+          <div className="ps-settings-row">
+            <div>
+              <div className="ps-settings-label">Spellcheck</div>
+              <div className="ps-settings-desc">
+                Underline misspelled words as you write using the bundled offline dictionary.
+              </div>
+            </div>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input
+                type="checkbox"
+                checked={s.enableSpellcheck}
+                onChange={(e) => set({ enableSpellcheck: e.target.checked })}
+              />
+              <span style={{ fontSize: 13 }}>{s.enableSpellcheck ? "Enabled" : "Disabled"}</span>
+            </label>
+          </div>
+
+          {s.enableSpellcheck && (
+            <div className="ps-settings-row">
+              <div>
+                <div className="ps-settings-label">Spellcheck Language</div>
+                <div className="ps-settings-desc">Active dictionary for spelling checks.</div>
+              </div>
               <Select
-                label="Reasoning Effort"
-                value={currentAgent.thinkingEffort}
-                onChange={(e) =>
-                  updateAgent(currentAgent.id, {
-                    thinkingEffort: e.target.value as ThinkingEffort,
-                  })
-                }
+                value={s.spellcheckLanguage}
+                onChange={(e) => set({ spellcheckLanguage: e.target.value })}
                 options={[
-                  { value: "low", label: "Low" },
-                  { value: "medium", label: "Medium" },
-                  { value: "high", label: "High" },
+                  { value: "en_US", label: "English (US)" },
+                  { value: "en_GB", label: "English (UK)" },
+                  { value: "ca_ES", label: "Català (Espanya)" },
                 ]}
               />
-            )}
+            </div>
+          )}
+
+          <div className="ps-settings-row">
+            <div>
+              <div className="ps-settings-label">Grammar checking</div>
+              <div className="ps-settings-desc">Suggest grammar and style fixes inline.</div>
+            </div>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input
+                type="checkbox"
+                checked={s.enableGrammarCheck}
+                onChange={(e) => set({ enableGrammarCheck: e.target.checked })}
+              />
+              <span style={{ fontSize: 13 }}>{s.enableGrammarCheck ? "Enabled" : "Disabled"}</span>
+            </label>
           </div>
 
-          <div className="ps-field" style={{ marginTop: 12, marginBottom: 0 }}>
-            <label className="ps-field-label">System Prompt &amp; Instructions</label>
-            <textarea
-              className="ps-input"
-              rows={5}
-              value={currentAgent.systemPrompt}
-              onChange={(e) => updateAgent(currentAgent.id, { systemPrompt: e.target.value })}
-              placeholder="System instructions for this agent role…"
-            />
-          </div>
+          {s.enableGrammarCheck && (
+            <div className="ps-settings-row">
+              <div>
+                <div className="ps-settings-label">Grammar provider</div>
+                <div className="ps-settings-desc">Local built-in rules or LanguageTool server.</div>
+              </div>
+              <Select
+                value={s.grammarProvider}
+                onChange={(e) =>
+                  set({ grammarProvider: e.target.value as AppSettings["grammarProvider"] })
+                }
+                options={[
+                  { value: "local", label: "Built-in (Local)" },
+                  { value: "languagetool", label: "LanguageTool (Self-hosted / Cloud)" },
+                ]}
+              />
+            </div>
+          )}
+
+          {s.enableGrammarCheck && s.grammarProvider === "languagetool" && (
+            <div className="ps-settings-row">
+              <div style={{ flex: 1 }}>
+                <div className="ps-settings-label">LanguageTool API key</div>
+                <div className="ps-settings-desc">
+                  Optional — uses the public or local endpoint without a key.
+                </div>
+              </div>
+              <Input
+                type="password"
+                placeholder="Optional API key"
+                value={s.grammarApiKey}
+                onChange={(e) => set({ grammarApiKey: e.target.value })}
+              />
+            </div>
+          )}
         </div>
-      </div>
+      )}
 
-      {/* SERVER & SYSTEM STARTUP */}
-      <div className="ps-settings-group">
-        <h3>Server &amp; System Startup</h3>
+      {/* TAB 3: AI PROVIDERS & AGENTS */}
+      {activeTab === "ai" && (
+        <>
+          <div className="ps-settings-group">
+            <h3>AI Providers &amp; Connection</h3>
+            <p className="ps-settings-desc" style={{ marginBottom: 12 }}>
+              Configure local AI servers (Ollama, llama.cpp, LM Studio) or cloud endpoints (OpenAI, Anthropic, Google Gemini, OpenRouter).
+            </p>
 
-        <div className="ps-settings-row">
-          <div>
-            <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span>PubScript Server</span>
-              <Badge
-                variant={!s.serverEnabled ? "neutral" : serverOnline ? "success" : "warning"}
+            <div className="ps-ai-settings-card">
+              <div className="ps-ai-settings-card-head">
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <Select
+                    value={currentProvider.id}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setSelectedProviderId(id);
+                      const found = s.aiProviders.find((p) => p.id === id);
+                      if (found) {
+                        set({
+                          activeProviderId: id,
+                          activeModel: found.defaultModel || found.models[0] || "",
+                        });
+                      }
+                    }}
+                    options={s.aiProviders.map((p) => ({
+                      value: p.id,
+                      label: `${p.name} (${p.kind})`,
+                    }))}
+                  />
+                  {s.activeProviderId === currentProvider.id ? (
+                    <Badge variant="success">Active Provider</Badge>
+                  ) : (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() =>
+                        set({
+                          activeProviderId: currentProvider.id,
+                          activeModel: currentProvider.defaultModel || currentProvider.models[0] || "",
+                        })
+                      }
+                    >
+                      Set Active
+                    </Button>
+                  )}
+                </div>
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void handleProbeModels()}
+                    disabled={probing}
+                  >
+                    {probing ? "Detecting…" : "↻ Load / Detect Models"}
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={handleAddProvider}>
+                    + Add Provider
+                  </Button>
+                  {s.aiProviders.length > 1 && (
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => {
+                        deleteProvider(currentProvider.id);
+                        toast.info("Provider removed");
+                      }}
+                    >
+                      Delete
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              <div className="ps-ai-settings-grid">
+                <Input
+                  label="Provider Name"
+                  value={currentProvider.name}
+                  onChange={(e) => updateProvider(currentProvider.id, { name: e.target.value })}
+                />
+                <Select
+                  label="Provider API Type"
+                  value={currentProvider.kind}
+                  onChange={(e) =>
+                    updateProvider(currentProvider.id, { kind: e.target.value as ProviderKind })
+                  }
+                  options={[
+                    { value: "openai-compatible", label: "OpenAI-Compatible (Ollama / llama.cpp / LM Studio / OpenAI)" },
+                    { value: "anthropic", label: "Anthropic (Claude)" },
+                    { value: "google", label: "Google (Gemini)" },
+                    { value: "openrouter", label: "OpenRouter" },
+                  ]}
+                />
+                <Input
+                  label="Base URL / Endpoint"
+                  value={currentProvider.baseUrl}
+                  placeholder="http://localhost:11434/v1"
+                  onChange={(e) => updateProvider(currentProvider.id, { baseUrl: e.target.value })}
+                />
+                <Input
+                  label="API Key (leave blank for local Ollama / llama.cpp)"
+                  type="password"
+                  value={currentProvider.apiKey}
+                  placeholder="sk-..."
+                  onChange={(e) => updateProvider(currentProvider.id, { apiKey: e.target.value })}
+                />
+                <Select
+                  label="Default Model"
+                  value={currentProvider.defaultModel}
+                  onChange={(e) => {
+                    const model = e.target.value;
+                    updateProvider(currentProvider.id, { defaultModel: model });
+                    if (s.activeProviderId === currentProvider.id) {
+                      set({ activeModel: model });
+                    }
+                  }}
+                  options={currentProvider.models.map((m) => ({ value: m, label: m }))}
+                />
+                <Input
+                  label="Custom Model ID (comma-separated list)"
+                  value={currentProvider.models.join(", ")}
+                  onChange={(e) => {
+                    const list = e.target.value
+                      .split(",")
+                      .map((x) => x.trim())
+                      .filter(Boolean);
+                    if (list.length > 0) {
+                      updateProvider(currentProvider.id, {
+                        models: list,
+                        defaultModel: list.includes(currentProvider.defaultModel)
+                          ? currentProvider.defaultModel
+                          : list[0]!,
+                      });
+                    }
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="ps-settings-group">
+            <h3>AI Agents &amp; Role Prompts</h3>
+            <p className="ps-settings-desc" style={{ marginBottom: 12 }}>
+              Customize temperature, context window (ctx), max output tokens, reasoning effort, and system prompts for each AI co-writing agent.
+            </p>
+
+            <div className="ps-ai-settings-card">
+              <div className="ps-ai-settings-card-head">
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <Select
+                    value={currentAgent.id}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setSelectedAgentId(id);
+                      set({ activeAgentId: id });
+                    }}
+                    options={s.aiAgents.map((a) => ({
+                      value: a.id,
+                      label: `${a.name} (${a.role})`,
+                    }))}
+                  />
+                  <Badge variant="accent">{`Temp: ${currentAgent.temperature}`}</Badge>
+                  <Badge variant="neutral">{`Ctx: ${currentAgent.contextWindow.toLocaleString()} tok`}</Badge>
+                </div>
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  {DEFAULT_AI_AGENTS.some((a) => a.id === currentAgent.id) && (
+                    <Button variant="secondary" size="sm" onClick={handleResetAgentPrompt}>
+                      Reset Defaults
+                    </Button>
+                  )}
+                  <Button variant="secondary" size="sm" onClick={handleAddAgent}>
+                    + New Agent
+                  </Button>
+                  {!DEFAULT_AI_AGENTS.some((a) => a.id === currentAgent.id) && (
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => {
+                        deleteAgent(currentAgent.id);
+                        toast.info("Agent deleted");
+                      }}
+                    >
+                      Delete Agent
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              <div className="ps-ai-settings-grid">
+                <Input
+                  label="Agent Name"
+                  value={currentAgent.name}
+                  onChange={(e) => updateAgent(currentAgent.id, { name: e.target.value })}
+                />
+                <div className="ps-field">
+                  <label className="ps-field-label">
+                    Temperature ({currentAgent.temperature.toFixed(2)})
+                  </label>
+                  <input
+                    type="range"
+                    min="0"
+                    max="2"
+                    step="0.05"
+                    value={currentAgent.temperature}
+                    onChange={(e) =>
+                      updateAgent(currentAgent.id, { temperature: Number(e.target.value) })
+                    }
+                  />
+                  <span className="ps-field-hint">
+                    Lower (0.2) = precise editing · Higher (0.8+) = creative brainstorming
+                  </span>
+                </div>
+                <Select
+                  label="Context Window (ctx tokens)"
+                  value={String(currentAgent.contextWindow)}
+                  onChange={(e) =>
+                    updateAgent(currentAgent.id, { contextWindow: Number(e.target.value) })
+                  }
+                  options={[
+                    { value: "4096", label: "4,096 tokens (4K)" },
+                    { value: "8192", label: "8,192 tokens (8K)" },
+                    { value: "16384", label: "16,384 tokens (16K)" },
+                    { value: "32768", label: "32,768 tokens (32K)" },
+                    { value: "65536", label: "65,536 tokens (64K)" },
+                    { value: "131072", label: "131,072 tokens (128K)" },
+                  ]}
+                />
+                <Select
+                  label="Max Output Tokens"
+                  value={String(currentAgent.maxTokens)}
+                  onChange={(e) =>
+                    updateAgent(currentAgent.id, { maxTokens: Number(e.target.value) })
+                  }
+                  options={[
+                    { value: "512", label: "512 tokens" },
+                    { value: "1024", label: "1,024 tokens" },
+                    { value: "2048", label: "2,048 tokens" },
+                    { value: "4096", label: "4,096 tokens" },
+                    { value: "8192", label: "8,192 tokens" },
+                  ]}
+                />
+                <div className="ps-field">
+                  <label className="ps-field-label">Extended Thinking / Reasoning</label>
+                  <label style={{ display: "flex", alignItems: "center", gap: 8, paddingTop: 6 }}>
+                    <input
+                      type="checkbox"
+                      checked={currentAgent.thinkingEnabled}
+                      onChange={(e) =>
+                        updateAgent(currentAgent.id, { thinkingEnabled: e.target.checked })
+                      }
+                    />
+                    <span>Enable reasoning tokens for supported models</span>
+                  </label>
+                </div>
+                {currentAgent.thinkingEnabled && (
+                  <Select
+                    label="Reasoning Effort"
+                    value={currentAgent.thinkingEffort}
+                    onChange={(e) =>
+                      updateAgent(currentAgent.id, {
+                        thinkingEffort: e.target.value as ThinkingEffort,
+                      })
+                    }
+                    options={[
+                      { value: "low", label: "Low" },
+                      { value: "medium", label: "Medium" },
+                      { value: "high", label: "High" },
+                    ]}
+                  />
+                )}
+              </div>
+
+              <div className="ps-field" style={{ marginTop: 12, marginBottom: 0 }}>
+                <label className="ps-field-label">System Prompt &amp; Instructions</label>
+                <textarea
+                  className="ps-input"
+                  rows={5}
+                  value={currentAgent.systemPrompt}
+                  onChange={(e) => updateAgent(currentAgent.id, { systemPrompt: e.target.value })}
+                  placeholder="System instructions for this agent role…"
+                />
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* TAB 4: SERVER & SYSTEM */}
+      {activeTab === "server" && (
+        <div className="ps-settings-group">
+          <h3>Server &amp; System Startup</h3>
+
+          <div className="ps-settings-row">
+            <div>
+              <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span>PubScript Server</span>
+                <Badge
+                  variant={!s.serverEnabled ? "neutral" : serverOnline ? "success" : "warning"}
+                >
+                  {!s.serverEnabled
+                    ? "Off (Local Mode)"
+                    : serverOnline
+                      ? `Online · Port ${activeRunningPort ?? s.serverPort}`
+                      : `Standby · Port ${s.serverPort}`}
+                </Badge>
+              </div>
+              <div className="ps-settings-desc">
+                Toggle the PubScript API &amp; SQLite server on or off. When toggled off, PubScript runs in local offline storage mode.
+              </div>
+            </div>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={s.serverEnabled}
+                disabled={savingServerCfg}
+                onChange={(e) => void handleToggleServerEnabled(e.target.checked)}
+              />
+              <span style={{ fontSize: 13, fontWeight: 600 }}>
+                {s.serverEnabled ? "Server On" : "Server Off"}
+              </span>
+            </label>
+          </div>
+
+          <div className="ps-settings-row">
+            <div>
+              <div className="ps-settings-label">Server port</div>
+              <div className="ps-settings-desc">
+                TCP port for the local/self-hosted PubScript server (1024–65535). Default: 8081 (web) / 18081 (desktop).
+              </div>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <input
+                type="number"
+                className="ps-input"
+                min={1024}
+                max={65535}
+                style={{ width: 110 }}
+                value={portDraft}
+                onChange={(e) => setPortDraft(e.target.value)}
+                aria-label="Server port"
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={savingServerCfg}
+                onClick={() => void handleApplyServerPort()}
               >
-                {!s.serverEnabled
-                  ? "Off (Local Mode)"
-                  : serverOnline
-                    ? `Online · Port ${activeRunningPort ?? s.serverPort}`
-                    : `Standby · Port ${s.serverPort}`}
-              </Badge>
-            </div>
-            <div className="ps-settings-desc">
-              Toggle the PubScript API &amp; SQLite server on or off. When toggled off, PubScript runs in local offline storage mode.
+                Apply Port
+              </Button>
             </div>
           </div>
-          <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={s.serverEnabled}
-              disabled={savingServerCfg}
-              onChange={(e) => void handleToggleServerEnabled(e.target.checked)}
-            />
-            <span style={{ fontSize: 13, fontWeight: 600 }}>
-              {s.serverEnabled ? "Server On" : "Server Off"}
-            </span>
-          </label>
-        </div>
 
-        <div className="ps-settings-row">
-          <div>
-            <div className="ps-settings-label">Server port</div>
-            <div className="ps-settings-desc">
-              TCP port for the local/self-hosted PubScript server (1024–65535). Default: 8081 (web) / 18081 (desktop).
+          <div className="ps-settings-row">
+            <div>
+              <div className="ps-settings-label">Start on system start</div>
+              <div className="ps-settings-desc">
+                Automatically launch the PubScript server when you log in or boot the system (configures systemd user service &amp; XDG autostart).
+              </div>
             </div>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={s.serverStartOnBoot}
+                disabled={savingServerCfg}
+                onChange={(e) => void handleToggleStartOnBoot(e.target.checked)}
+              />
+              <span style={{ fontSize: 13 }}>
+                {s.serverStartOnBoot ? "Enabled" : "Disabled"}
+              </span>
+            </label>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <input
-              type="number"
-              className="ps-input"
-              min={1024}
-              max={65535}
-              style={{ width: 110 }}
-              value={portDraft}
-              onChange={(e) => setPortDraft(e.target.value)}
-              aria-label="Server port"
-            />
+
+          <div className="ps-settings-row">
+            <div>
+              <div className="ps-settings-label">Reset to defaults</div>
+              <div className="ps-settings-desc">
+                Restore default theme, colors, project directory, providers, agents, and preferences.
+              </div>
+            </div>
             <Button
-              variant="secondary"
+              variant="danger"
               size="sm"
-              disabled={savingServerCfg}
-              onClick={() => void handleApplyServerPort()}
+              onClick={() => {
+                reset();
+                toast.info("Settings reset to defaults");
+              }}
             >
-              Apply Port
+              Reset All Settings
             </Button>
           </div>
         </div>
+      )}
 
-        <div className="ps-settings-row">
-          <div>
-            <div className="ps-settings-label">Start on system start</div>
-            <div className="ps-settings-desc">
-              Automatically launch the PubScript server when you log in or boot the system (configures systemd user service &amp; XDG autostart).
-            </div>
-          </div>
-          <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={s.serverStartOnBoot}
-              disabled={savingServerCfg}
-              onChange={(e) => void handleToggleStartOnBoot(e.target.checked)}
-            />
-            <span style={{ fontSize: 13 }}>
-              {s.serverStartOnBoot ? "Enabled" : "Disabled"}
-            </span>
-          </label>
-        </div>
-      </div>
-
-      {/* WRITING & PROOFING */}
-      <div className="ps-settings-group">
-        <h3>Writing &amp; Proofing</h3>
-
-        <div className="ps-settings-row">
-          <div>
-            <div className="ps-settings-label">Word count goal</div>
-            <div className="ps-settings-desc">Target length for your manuscript.</div>
-          </div>
-          <Select
-            value={String(s.wordCountGoal)}
-            onChange={(e) => set({ wordCountGoal: Number(e.target.value) })}
-            options={[20_000, 40_000, 60_000, 80_000, 100_000, 120_000, 150_000].map((n) => ({
-              value: String(n),
-              label: `${(n / 1000).toFixed(0)},000 words`,
-            }))}
-          />
-        </div>
-
-        <div className="ps-settings-row">
-          <div>
-            <div className="ps-settings-label">Auto-save</div>
-            <div className="ps-settings-desc">Persist manuscript changes automatically.</div>
-          </div>
-          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <input
-              type="checkbox"
-              checked={s.autoSave}
-              onChange={(e) => set({ autoSave: e.target.checked })}
-            />
-          </label>
-        </div>
-
-        <div className="ps-settings-row">
-          <div>
-            <div className="ps-settings-label">Spellcheck</div>
-            <div className="ps-settings-desc">
-              Underline misspelled words as you write using the bundled offline dictionary.
-            </div>
-          </div>
-          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <input
-              type="checkbox"
-              checked={s.enableSpellcheck}
-              onChange={(e) => set({ enableSpellcheck: e.target.checked })}
-            />
-          </label>
-        </div>
-
-        {s.enableSpellcheck && (
-          <div className="ps-settings-row">
-            <div>
-              <div className="ps-settings-label">Spellcheck Language</div>
-              <div className="ps-settings-desc">Active dictionary for spelling checks.</div>
-            </div>
-            <Select
-              value={s.spellcheckLanguage}
-              onChange={(e) => set({ spellcheckLanguage: e.target.value })}
-              options={[
-                { value: "en_US", label: "English (US)" },
-                { value: "en_GB", label: "English (UK)" },
-                { value: "ca_ES", label: "Català (Espanya)" },
-              ]}
-            />
-          </div>
-        )}
-
-        <div className="ps-settings-row">
-          <div>
-            <div className="ps-settings-label">Grammar checking</div>
-            <div className="ps-settings-desc">Suggest grammar and style fixes inline.</div>
-          </div>
-          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <input
-              type="checkbox"
-              checked={s.enableGrammarCheck}
-              onChange={(e) => set({ enableGrammarCheck: e.target.checked })}
-            />
-          </label>
-        </div>
-
-        {s.enableGrammarCheck && (
-          <div className="ps-settings-row">
-            <div>
-              <div className="ps-settings-label">Grammar provider</div>
-              <div className="ps-settings-desc">Local built-in rules or LanguageTool server.</div>
-            </div>
-            <Select
-              value={s.grammarProvider}
-              onChange={(e) =>
-                set({ grammarProvider: e.target.value as AppSettings["grammarProvider"] })
-              }
-              options={[
-                { value: "local", label: "Built-in (Local)" },
-                { value: "languagetool", label: "LanguageTool (Self-hosted / Cloud)" },
-              ]}
-            />
-          </div>
-        )}
-
-        {s.enableGrammarCheck && s.grammarProvider === "languagetool" && (
-          <div className="ps-settings-row">
-            <div style={{ flex: 1 }}>
-              <div className="ps-settings-label">LanguageTool API key</div>
-              <div className="ps-settings-desc">Optional — uses the public or local endpoint without a key.</div>
-            </div>
-            <Input
-              type="password"
-              placeholder="Optional API key"
-              value={s.grammarApiKey}
-              onChange={(e) => set({ grammarApiKey: e.target.value })}
-            />
-          </div>
-        )}
-      </div>
-
-      <div className="ps-settings-row">
-        <div>
-          <div className="ps-settings-label">Reset to defaults</div>
-          <div className="ps-settings-desc">Restore default theme, providers, agents, and preferences.</div>
-        </div>
-        <Button
-          variant="danger"
-          size="sm"
-          onClick={() => {
-            reset();
-            toast.info("Settings reset to defaults");
-          }}
-        >
-          Reset All Settings
-        </Button>
-      </div>
-    </div>
+      <DirectoryBrowserModal
+        open={browseProjectDirOpen}
+        initialPath={projectDirDraft}
+        title="Choose Main Project Directory"
+        onSelect={(dir) => {
+          void handleSaveProjectDirectory(dir);
+        }}
+        onClose={() => setBrowseProjectDirOpen(false)}
+      />
+    </section>
   );
 }

@@ -2,9 +2,20 @@ import { describe, it, expect } from "vitest";
 import { THEME_IDS, THEME_LABELS, THEME_TOKENS, getThemeTokens, applyTheme, getActiveTheme } from "./theme.js";
 
 describe("theme token map", () => {
-  it("defines exactly four themes", () => {
-    expect(THEME_IDS).toEqual(["ink", "parchment", "nocturne", "terminal"]);
-    expect(Object.keys(THEME_TOKENS)).toHaveLength(4);
+  it("defines ten themes including the core four", () => {
+    expect(THEME_IDS).toEqual([
+      "ink",
+      "parchment",
+      "nocturne",
+      "terminal",
+      "espresso",
+      "forest",
+      "nordic",
+      "paperback",
+      "sepia",
+      "synthwave",
+    ]);
+    expect(Object.keys(THEME_TOKENS)).toHaveLength(10);
   });
 
   it("labels every theme", () => {
