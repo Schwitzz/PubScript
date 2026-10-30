@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   useSettings,
   DEFAULT_AI_AGENTS,
   type Density,
   type AppSettings,
 } from "../store/settings.js";
+import { api } from "../api.js";
 import {
   Select,
   Button,
@@ -34,6 +35,82 @@ export function Settings() {
   const [selectedProviderId, setSelectedProviderId] = useState<string>(s.activeProviderId);
   const [selectedAgentId, setSelectedAgentId] = useState<string>(s.activeAgentId);
   const [probing, setProbing] = useState(false);
+
+  // Server settings state
+  const [portDraft, setPortDraft] = useState<string>(String(s.serverPort));
+  const [serverOnline, setServerOnline] = useState<boolean>(false);
+  const [activeRunningPort, setActiveRunningPort] = useState<number | null>(null);
+  const [savingServerCfg, setSavingServerCfg] = useState<boolean>(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api.getServerConfig(s.serverPort).then((res) => {
+      if (cancelled) return;
+      setServerOnline(res.online);
+      setActiveRunningPort(res.activePort ?? res.port);
+      if (res.online) {
+        setPortDraft(String(res.port));
+        set({
+          serverEnabled: res.enabled,
+          serverPort: res.port,
+          serverStartOnBoot: res.startOnBoot,
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleToggleServerEnabled = async (enabled: boolean) => {
+    set({ serverEnabled: enabled });
+    setSavingServerCfg(true);
+    try {
+      const res = await api.updateServerConfig({ enabled }, s.serverPort);
+      setServerOnline(res.online && enabled);
+      toast.success(
+        enabled
+          ? `Server enabled (port ${s.serverPort})`
+          : "Server toggled off — using Local Offline Storage mode",
+      );
+    } finally {
+      setSavingServerCfg(false);
+    }
+  };
+
+  const handleApplyServerPort = async () => {
+    const parsed = parseInt(portDraft.trim(), 10);
+    if (Number.isNaN(parsed) || parsed < 1024 || parsed > 65535) {
+      toast.error("Please enter a valid port between 1024 and 65535");
+      return;
+    }
+    set({ serverPort: parsed });
+    setSavingServerCfg(true);
+    try {
+      const res = await api.updateServerConfig({ port: parsed }, s.serverPort);
+      setServerOnline(res.online);
+      setActiveRunningPort(res.activePort ?? parsed);
+      toast.success(`Server port saved (${parsed})`);
+    } finally {
+      setSavingServerCfg(false);
+    }
+  };
+
+  const handleToggleStartOnBoot = async (startOnBoot: boolean) => {
+    set({ serverStartOnBoot: startOnBoot });
+    setSavingServerCfg(true);
+    try {
+      const res = await api.updateServerConfig({ startOnBoot }, s.serverPort);
+      setServerOnline(res.online);
+      toast.success(
+        startOnBoot
+          ? "Enabled Start on System Start (systemd user service & desktop autostart)"
+          : "Disabled Start on System Start",
+      );
+    } finally {
+      setSavingServerCfg(false);
+    }
+  };
 
   const currentProvider =
     s.aiProviders.find((p) => p.id === selectedProviderId) ?? s.aiProviders[0]!;
@@ -426,6 +503,91 @@ export function Settings() {
               placeholder="System instructions for this agent role…"
             />
           </div>
+        </div>
+      </div>
+
+      {/* SERVER & SYSTEM STARTUP */}
+      <div className="ps-settings-group">
+        <h3>Server &amp; System Startup</h3>
+
+        <div className="ps-settings-row">
+          <div>
+            <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span>PubScript Server</span>
+              <Badge
+                variant={!s.serverEnabled ? "neutral" : serverOnline ? "success" : "warning"}
+              >
+                {!s.serverEnabled
+                  ? "Off (Local Mode)"
+                  : serverOnline
+                    ? `Online · Port ${activeRunningPort ?? s.serverPort}`
+                    : `Standby · Port ${s.serverPort}`}
+              </Badge>
+            </div>
+            <div className="ps-settings-desc">
+              Toggle the PubScript API &amp; SQLite server on or off. When toggled off, PubScript runs in local offline storage mode.
+            </div>
+          </div>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={s.serverEnabled}
+              disabled={savingServerCfg}
+              onChange={(e) => void handleToggleServerEnabled(e.target.checked)}
+            />
+            <span style={{ fontSize: 13, fontWeight: 600 }}>
+              {s.serverEnabled ? "Server On" : "Server Off"}
+            </span>
+          </label>
+        </div>
+
+        <div className="ps-settings-row">
+          <div>
+            <div className="ps-settings-label">Server port</div>
+            <div className="ps-settings-desc">
+              TCP port for the local/self-hosted PubScript server (1024–65535). Default: 8081 (web) / 18081 (desktop).
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <input
+              type="number"
+              className="ps-input"
+              min={1024}
+              max={65535}
+              style={{ width: 110 }}
+              value={portDraft}
+              onChange={(e) => setPortDraft(e.target.value)}
+              aria-label="Server port"
+            />
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={savingServerCfg}
+              onClick={() => void handleApplyServerPort()}
+            >
+              Apply Port
+            </Button>
+          </div>
+        </div>
+
+        <div className="ps-settings-row">
+          <div>
+            <div className="ps-settings-label">Start on system start</div>
+            <div className="ps-settings-desc">
+              Automatically launch the PubScript server when you log in or boot the system (configures systemd user service &amp; XDG autostart).
+            </div>
+          </div>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={s.serverStartOnBoot}
+              disabled={savingServerCfg}
+              onChange={(e) => void handleToggleStartOnBoot(e.target.checked)}
+            />
+            <span style={{ fontSize: 13 }}>
+              {s.serverStartOnBoot ? "Enabled" : "Disabled"}
+            </span>
+          </label>
         </div>
       </div>
 
