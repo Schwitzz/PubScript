@@ -4,6 +4,13 @@
   "type": "module",
   "private": true,
   "description": "A self-hostable, multi-user writing studio for novelists — one codebase that runs as a web app and as a native desktop app, with a local-first AI co-writing engine.",
+  "author": "Schwitzz <abbreinholt@gmail.com>",
+  "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Schwitzz/PubScript.git"
+  },
+  "homepage": "https://github.com/Schwitzz/PubScript",
   "packageManager": "pnpm@9.15.9",
   "engines": {
     "node": ">=22"

@@ -130,8 +130,8 @@ Priority: optional
 Architecture: ${ARCH}
 Installed-Size: ${INSTALLED_KB}
 Depends: libc6 (>= 2.34), libgtk-3-0 (>= 3.24), libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37, nodejs (>= 18)
-Maintainer: PubScript Studio <team@pubscript.local>
-Homepage: https://pubscript.local
+Maintainer: Schwitzz <abbreinholt@gmail.com>
+Homepage: https://github.com/Schwitzz/PubScript
 Description: PubScript — Local-First Novel & Manuscript Writing Studio
  A multi-surface writing studio for novelists featuring an OnlyOffice/Word-grade
  manuscript editor, granular text-anchored AI co-writing suggestions, autosave
