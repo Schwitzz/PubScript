@@ -341,22 +341,32 @@
 
 .ps-entity-tabs {
   display: flex;
-  gap: 4px;
+  gap: 6px;
   border-bottom: 1px solid var(--ps-border);
   padding-bottom: -1px;
+}
+
+.ps-entity-tab-wrap {
+  display: inline-flex;
+  align-items: center;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  transition: border-color 0.15s;
+}
+
+.ps-entity-tab-wrap.active {
+  border-bottom-color: var(--ps-accent);
 }
 
 .ps-entity-tab {
   background: none;
   border: none;
-  padding: 8px 12px;
+  padding: 8px 8px 8px 12px;
   font-size: 14px;
   font-family: var(--ps-font-ui);
   color: var(--ps-text-muted);
   cursor: pointer;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  transition: color 0.15s, border-color 0.15s;
+  transition: color 0.15s;
 }
 
 .ps-entity-tab:hover {
@@ -365,8 +375,31 @@
 
 .ps-entity-tab.active {
   color: var(--ps-text);
-  border-bottom-color: var(--ps-accent);
   font-weight: 600;
+}
+
+.ps-entity-tab-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-right: 8px;
+  border-radius: 5px;
+  border: 1px solid var(--ps-border);
+  background: var(--ps-surface-2);
+  color: var(--ps-text-muted);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.ps-entity-tab-add:hover {
+  background: var(--ps-accent);
+  border-color: var(--ps-accent);
+  color: var(--ps-accent-contrast);
 }
 
 .ps-entity-new-kind {

@@ -19,6 +19,8 @@ export interface User {
   email: string;
   displayName: string;
   role: Role;
+  /** Whether the account is locked out (auth + admin API access). */
+  disabled?: boolean | undefined;
   /** Optional, never required in v1. */
   passKey?: string;
   createdAt: string;
@@ -313,6 +315,10 @@ export interface AISession {
   projectId: string;
   title: string;
   kind: SessionKind;
+  archived?: boolean | undefined;
+  agentId?: string | undefined;
+  providerId?: string | undefined;
+  model?: string | undefined;
   messages: AIMessage[];
   suggestions: AISuggestion[];
   notes: AINote[];

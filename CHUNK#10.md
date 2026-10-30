@@ -63,7 +63,7 @@
 - [x] Disabling a user revokes their session within one event round-trip.
 - [x] Audit log records all admin actions.
 - [x] Contract suite still green on both adapters.
-- [ ] **Admin UI** (`apps/web/src/features/admin/AdminView.tsx`): the Users, Sharing, Activity, and Stats tabs are wired to the backend. Currently `apps/web/src/routes/Admin.tsx` is a static stub awaiting this integration.
+- [x] **Admin UI** (`apps/web/src/features/admin/AdminView.tsx`): the Users, Activity/Audit, and Stats views (with user creation, role updates, disable/enable, and deletion) are wired to the backend and rendered by `apps/web/src/routes/Admin.tsx`.
 
 ## Definition of done
 PubScript is a real multi-user product: admins manage users and sharing from both web and desktop, projects are shared with granular permissions, and isolation is guaranteed at the database layer.

@@ -72,6 +72,11 @@ export function usePubScriptEditor(options: PubScriptEditorHookOptions = {}) {
   const editor = useEditor({
     editable,
     extensions: pubScriptExtensions,
+    editorProps: {
+      attributes: {
+        class: "ps-editor-content",
+      },
+    },
     ...(content !== undefined ? { content } : {}),
     ...useEditorOptions,
   });

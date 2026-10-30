@@ -1,12 +1,15 @@
-import { useLocation, NavLink } from "react-router-dom";
+import { useMemo, useRef, useState, useEffect } from "react";
+import { useLocation, NavLink, useNavigate } from "react-router-dom";
 import { useSettings } from "../store/settings.js";
-import { Select, Badge } from "@pubscript/ui";
-import { THEME_IDS, THEME_LABELS } from "@pubscript/ui";
+import { useProjectStore } from "../store/project-store.js";
+import { Badge } from "@pubscript/ui";
+import type { Entity } from "@pubscript/core";
 
 const TITLES: Record<string, string> = {
   "/": "Write",
-  "/characters": "Characters",
+  "/characters": "Entities",
   "/plot": "Plot",
+  "/timeline": "Timeline",
   "/whiteboard": "Whiteboard",
   "/ai": "AI",
   "/projects": "Projects",
@@ -15,43 +18,164 @@ const TITLES: Record<string, string> = {
 };
 
 export interface TopbarProps {
-  onOpenPalette: () => void;
+  onOpenPalette?: () => void;
   onOpenExport: () => void;
 }
 
-export function Topbar({ onOpenPalette, onOpenExport }: TopbarProps) {
+function entityName(e: Entity): string {
+  if ("name" in e) return e.name || "Untitled";
+  return (e.body || "Untitled note").slice(0, 48);
+}
+
+export function Topbar({ onOpenExport }: TopbarProps) {
   const location = useLocation();
-  const theme = useSettings((s) => s.theme);
-  const setTheme = useSettings((s) => s.setTheme);
+  const navigate = useNavigate();
   const autoSave = useSettings((s) => s.autoSave);
+  const aiSidebarOpen = useSettings((s) => s.aiSidebarOpen);
+  const setSettings = useSettings((s) => s.set);
+
+  const chapters = useProjectStore((s) => s.chapters);
+  const selectChapter = useProjectStore((s) => s.selectChapter);
+  const entities = useProjectStore((s) => s.entities);
+  const plotBeats = useProjectStore((s) => s.plotBeats);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchWrapRef = useRef<HTMLDivElement>(null);
 
   const title = TITLES[location.pathname] ?? "PubScript";
 
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
+        setSearchFocused(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
+
+  const searchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const items: Array<{
+      id: string;
+      kind: "Chapter" | "Entity" | "Beat";
+      label: string;
+      onSelect: () => void;
+    }> = [];
+
+    for (const ch of chapters) {
+      if (ch.title.toLowerCase().includes(q)) {
+        items.push({
+          id: `ch-${ch.id}`,
+          kind: "Chapter",
+          label: ch.title,
+          onSelect: () => {
+            void selectChapter(ch.id);
+            navigate("/");
+          },
+        });
+      }
+    }
+    for (const ent of entities) {
+      const label = entityName(ent);
+      if (label.toLowerCase().includes(q)) {
+        items.push({
+          id: `ent-${ent.id}`,
+          kind: "Entity",
+          label,
+          onSelect: () => {
+            navigate(`/characters?entity=${encodeURIComponent(ent.id)}`);
+          },
+        });
+      }
+    }
+    for (const beat of plotBeats) {
+      if (beat.title.toLowerCase().includes(q) || beat.body.toLowerCase().includes(q)) {
+        items.push({
+          id: `beat-${beat.id}`,
+          kind: "Beat",
+          label: `Act ${beat.act}: ${beat.title || "Untitled beat"}`,
+          onSelect: () => {
+            navigate("/plot");
+          },
+        });
+      }
+    }
+    return items.slice(0, 10);
+  }, [searchQuery, chapters, entities, plotBeats, selectChapter, navigate]);
+
   return (
     <header className="ps-topbar">
-      <img
-        src="/logo-mark.svg"
-        alt="PubScript"
-        className="ps-topbar-logo"
-        style={{ height: 26, width: "auto", marginRight: 12, display: "inline-block", verticalAlign: "middle" }}
-      />
-
-      <h1 style={{ margin: 0, fontSize: 15, fontWeight: 600, display: "inline-flex", verticalAlign: "middle" }}>{title}</h1>
+      <h1 style={{ margin: 0, fontSize: 15, fontWeight: 600, display: "inline-flex", verticalAlign: "middle" }}>
+        {title}
+      </h1>
 
       {autoSave && <Badge variant="success">✓ autosave on</Badge>}
 
       <div style={{ flex: 1 }} />
 
+      <div ref={searchWrapRef} className="ps-topbar-search">
+        <input
+          type="search"
+          className="ps-input ps-topbar-search-input"
+          placeholder="Search chapters, entities, beats…"
+          aria-label="Search manuscript"
+          value={searchQuery}
+          onFocus={() => setSearchFocused(true)}
+          onChange={(e) => {
+            setSearchQuery(e.target.value);
+            setSearchFocused(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              setSearchFocused(false);
+            } else if (e.key === "Enter" && searchResults[0]) {
+              e.preventDefault();
+              searchResults[0].onSelect();
+              setSearchQuery("");
+              setSearchFocused(false);
+            }
+          }}
+        />
+        {searchFocused && searchQuery.trim() !== "" && (
+          <div className="ps-topbar-search-results">
+            {searchResults.length === 0 ? (
+              <div className="ps-topbar-search-empty">No matches for “{searchQuery}”</div>
+            ) : (
+              searchResults.map((res) => (
+                <button
+                  key={res.id}
+                  type="button"
+                  className="ps-topbar-search-item"
+                  onClick={() => {
+                    res.onSelect();
+                    setSearchQuery("");
+                    setSearchFocused(false);
+                  }}
+                >
+                  <span className="ps-badge ps-badge-neutral">{res.kind}</span>
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{res.label}</span>
+                </button>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+
       <button
-        className="ps-nav-item"
-        onClick={onOpenPalette}
+        type="button"
+        className={`ps-nav-item${aiSidebarOpen ? " is-active" : ""}`}
+        onClick={() => setSettings({ aiSidebarOpen: !aiSidebarOpen })}
         style={{ width: "auto", padding: "6px 10px" }}
+        title="Toggle AI Chat Sidebar"
       >
-        <span>Search</span>
-        <span className="ps-command-kbd" style={{ marginLeft: 8 }}>⌘K</span>
+        <span>✨ AI</span>
       </button>
 
       <button
+        type="button"
         className="ps-nav-item"
         onClick={onOpenExport}
         style={{ width: "auto", padding: "6px 10px" }}
@@ -59,14 +183,7 @@ export function Topbar({ onOpenPalette, onOpenExport }: TopbarProps) {
         <span>Export</span>
       </button>
 
-      <Select
-        value={theme}
-        onChange={(e) => setTheme(e.target.value as never)}
-        aria-label="Theme"
-        options={THEME_IDS.map((id) => ({ value: id, label: THEME_LABELS[id] }))}
-      />
-
-      <NavLink to="/settings" className="ps-icon-btn" style={{ fontSize: 18 }} aria-label="Settings">
+      <NavLink to="/settings" className="ps-icon-btn" style={{ fontSize: 18 }} aria-label="Settings" title="Settings">
         ⚙
       </NavLink>
     </header>

@@ -2,6 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { ulid } from "ulid";
+import type { User } from "@pubscript/core";
+import { toUser } from "./mapping.js";
+import type { UserRow } from "./mapping.js";
 import { config } from "./config.js";
 
 export type Db = Database.Database;
@@ -74,6 +77,14 @@ export function ensureAdmin(db: Db, hashPassword: (pw: string) => Promise<string
       JSON.stringify({ email }),
     );
   });
+}
+
+/** List every user account, newest first — used by the admin UI. */
+export function listUsers(db: Db): User[] {
+  const rows = db
+    .prepare("SELECT * FROM users ORDER BY created_at DESC, id DESC")
+    .all() as UserRow[];
+  return rows.map(toUser);
 }
 
 /**

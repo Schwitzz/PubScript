@@ -7,6 +7,16 @@ export default defineConfig({
     host: "0.0.0.0",
     port: 5173,
     strictPort: false,
+    proxy: {
+      "/api": {
+        target: process.env.VITE_API_ORIGIN ?? "http://127.0.0.1:8081",
+        changeOrigin: true,
+      },
+      "/ws": {
+        target: process.env.VITE_WS_ORIGIN ?? "ws://127.0.0.1:8081",
+        ws: true,
+      },
+    },
   },
   preview: {
     host: "0.0.0.0",

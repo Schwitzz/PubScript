@@ -215,12 +215,12 @@ const BOARD: Board = {
   id: "board-story",
   projectId: "",
   nodes: [
-    { id: "n1", type: "note", position: { x: 80, y: 120 }, data: { text: "Mara arrives at the harbor" } },
-    { id: "n2", type: "note", position: { x: 320, y: 120 }, data: { text: "The light is failing" } },
-    { id: "n3", type: "note", position: { x: 560, y: 120 }, data: { text: "The storm arrives" } },
-    { id: "n4", type: "note", position: { x: 800, y: 120 }, data: { text: "Mara saves the light" } },
-    { id: "n5", type: "note", position: { x: 320, y: 320 }, data: { text: "The secret of the glass" } },
-    { id: "n6", type: "note", position: { x: 560, y: 320 }, data: { text: "Mara chooses the duty" } },
+    { id: "n1", type: "note", position: { x: 80, y: 120 }, data: { title: "Mara arrives at the harbor", text: "Mara arrives at the harbor" } },
+    { id: "n2", type: "note", position: { x: 320, y: 120 }, data: { title: "The light is failing", text: "The light is failing" } },
+    { id: "n3", type: "note", position: { x: 560, y: 120 }, data: { title: "The storm arrives", text: "The storm arrives" } },
+    { id: "n4", type: "note", position: { x: 800, y: 120 }, data: { title: "Mara saves the light", text: "Mara saves the light" } },
+    { id: "n5", type: "note", position: { x: 320, y: 320 }, data: { title: "The secret of the glass", text: "The secret of the glass" } },
+    { id: "n6", type: "note", position: { x: 560, y: 320 }, data: { title: "Mara chooses the duty", text: "Mara chooses the duty" } },
   ],
   edges: [
     { id: "e1", source: "n1", target: "n2", type: "leads-to" },

@@ -115,6 +115,7 @@ export function toUser(r: UserRow): User {
     email: r.email,
     displayName: r.display_name,
     role: r.role,
+    disabled: !!r.disabled,
     createdAt: r.created_at,
   };
 }

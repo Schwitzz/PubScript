@@ -73,6 +73,9 @@ function groupByAct(beats: PlotBeat[]): Record<number, PlotBeat[]> {
     const act = Math.max(1, Math.min(3, beat.act));
     groups[act]!.push(beat);
   }
+  for (const act of [1, 2, 3]) {
+    groups[act]!.sort((a, b) => a.order - b.order);
+  }
   return groups;
 }
 
@@ -93,29 +96,45 @@ function beatProgress(beats: PlotBeat[]): { revised: number; total: number; pct:
 }
 
 export function Plot() {
-  const { plotBeats, savePlotBeat, deletePlotBeat, reorderPlotBeats, chapters, entities } =
-    useProjectStore();
+  const {
+    project,
+    plotBeats,
+    savePlotBeat,
+    deletePlotBeat,
+    reorderPlotBeats,
+    chapters,
+    entities,
+  } = useProjectStore();
   const [editing, setEditing] = useState<PlotBeat | null>(null);
-  const [creating, setCreating] = useState<boolean>(false);
+  const [creatingAct, setCreatingAct] = useState<number | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
 
   const groups = useMemo(() => groupByAct(plotBeats), [plotBeats]);
   const progress = useMemo(() => beatProgress(plotBeats), [plotBeats]);
 
-  const actBeats = (act: number) => groups[act]!.sort((a, b) => a.order - b.order);
+  const actBeats = (act: number) => groups[act] ?? [];
 
-  function handleTemplate(template: PlotTemplate) {
-    setCreating(false);
-    const { project } = useProjectStore.getState();
+  async function handleTemplate(template: PlotTemplate) {
+    setCreatingAct(null);
     if (!project) return;
     const beats = templateToBeats(template, project.id);
-    void Promise.all(beats.map((b) => savePlotBeat(b)));
+    for (const b of beats) {
+      await savePlotBeat(b);
+    }
   }
 
   async function handleAdd(act: number, type: PlotBeatType) {
-    const beat = createPlotBeat(createUlid(), "", "", act, type, actBeats(act).length);
+    if (!project) return;
+    const beat = createPlotBeat(
+      createUlid(),
+      project.id,
+      "",
+      act,
+      type,
+      actBeats(act).length,
+    );
     await savePlotBeat(beat);
-    setCreating(false);
+    setCreatingAct(null);
     setEditing(beat);
   }
 
@@ -126,32 +145,80 @@ export function Plot() {
 
   async function handleDelete(id: string) {
     await deletePlotBeat(id);
+    setEditing(null);
   }
 
-  function onDragStart(id: string) {
+  function onDragStart(id: string, e: React.DragEvent) {
     setDragId(id);
+    e.dataTransfer.effectAllowed = "move";
+    try {
+      e.dataTransfer.setData("text/plain", id);
+    } catch {
+      /* ignore */
+    }
   }
+
   function onDragEnd() {
     setDragId(null);
   }
 
-  async function onDrop(act: number, e: React.DragEvent) {
+  async function moveBeatTo(draggedId: string, targetAct: number, targetBeatId?: string) {
+    const moved = plotBeats.find((b) => b.id === draggedId);
+    if (!moved || moved.status === "locked") return;
+
+    const now = new Date().toISOString();
+    const byAct: Record<number, PlotBeat[]> = {
+      1: actBeats(1).filter((b) => b.id !== draggedId),
+      2: actBeats(2).filter((b) => b.id !== draggedId),
+      3: actBeats(3).filter((b) => b.id !== draggedId),
+    };
+
+    const destList = byAct[targetAct] ?? [];
+    const updatedMoved: PlotBeat = { ...moved, act: targetAct, updatedAt: now };
+
+    if (targetBeatId) {
+      const targetIdx = destList.findIndex((b) => b.id === targetBeatId);
+      if (targetIdx !== -1) {
+        destList.splice(targetIdx, 0, updatedMoved);
+      } else {
+        destList.push(updatedMoved);
+      }
+    } else {
+      destList.push(updatedMoved);
+    }
+    byAct[targetAct] = destList;
+
+    const nextAll: PlotBeat[] = [];
+    for (const actNum of [1, 2, 3]) {
+      const list = byAct[actNum] ?? [];
+      list.forEach((b, idx) => {
+        nextAll.push({
+          ...b,
+          act: actNum,
+          order: idx,
+          updatedAt: b.id === draggedId ? now : b.updatedAt,
+        });
+      });
+    }
+
+    await reorderPlotBeats(nextAll);
+  }
+
+  async function onDropColumn(act: number, e: React.DragEvent) {
     e.preventDefault();
-    if (!dragId) return;
-    const beats = [...plotBeats];
-    const idx = beats.findIndex((b) => b.id === dragId);
-    if (idx === -1) return;
-    const moved = beats[idx]!;
-    // Locked beats cannot be moved.
-    if (moved.status === "locked") return;
-    // Move to the target act, then to the end of that act's ordering.
-    beats.splice(idx, 1);
-    const target = beats.filter((b) => b.act === act);
-    const newOrder = target.length;
-    const updated = { ...moved, act, order: newOrder, updatedAt: new Date().toISOString() };
-    await savePlotBeat(updated);
-    await reorderPlotBeats(beats);
+    const id = dragId || e.dataTransfer.getData("text/plain");
     setDragId(null);
+    if (!id) return;
+    await moveBeatTo(id, act);
+  }
+
+  async function onDropCard(act: number, targetBeatId: string, e: React.DragEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    const id = dragId || e.dataTransfer.getData("text/plain");
+    setDragId(null);
+    if (!id || id === targetBeatId) return;
+    await moveBeatTo(id, act, targetBeatId);
   }
 
   return (
@@ -160,7 +227,7 @@ export function Plot() {
         <div>
           <h1 className="heading">Plot</h1>
           <p className="muted">
-            {plotBeats.length} beat{plotBeats.length === 1 ? "" : "s"} across three acts.
+            {plotBeats.length} beat{plotBeats.length === 1 ? "" : "s"} across three acts. Drag beats to reorder within or across acts.
           </p>
           {plotBeats.length > 0 && (
             <div className="plot__progress">
@@ -174,18 +241,18 @@ export function Plot() {
             </div>
           )}
         </div>
-        <Button variant="accent" onClick={() => setCreating(true)}>
-          + Add beat
-        </Button>
       </div>
 
       <div className="plot__board">
         {ACTS.map((act) => (
           <section
             key={act.n}
-            className={`plot__column plot__column--act-${act.n}${dragId !== null ? "plot__column--drop" : ""}`}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => onDrop(act.n, e)}
+            className={`plot__column plot__column--act-${act.n}${dragId !== null ? " plot__column--drop" : ""}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+            }}
+            onDrop={(e) => void onDropColumn(act.n, e)}
           >
             <header className="plot__column-head">
               <div>
@@ -196,9 +263,11 @@ export function Plot() {
                 <p className="muted plot__column-sub">{act.subtitle}</p>
               </div>
               <Button
-                variant="ghost"
+                variant="secondary"
                 size="sm"
-                onClick={() => setCreating(true)}
+                title={`Add beat to ${act.title}`}
+                aria-label={`Add beat to ${act.title}`}
+                onClick={() => setCreatingAct(act.n)}
               >
                 +
               </Button>
@@ -206,15 +275,20 @@ export function Plot() {
 
             <div className="plot__cards">
               {actBeats(act.n).length === 0 && (
-                <div className="plot__empty">Drag beats here or add one.</div>
+                <div className="plot__empty">Drag beats here or click + to add one.</div>
               )}
               {actBeats(act.n).map((beat) => (
                 <article
                   key={beat.id}
-                  className={`plot__card${dragId === beat.id ? "plot__card--dragging" : ""}${beat.status === "locked" ? "plot__card--locked" : ""}`}
-                  draggable
-                  onDragStart={() => onDragStart(beat.id)}
+                  className={`plot__card${dragId === beat.id ? " plot__card--dragging" : ""}${beat.status === "locked" ? " plot__card--locked" : ""}`}
+                  draggable={beat.status !== "locked"}
+                  onDragStart={(e) => onDragStart(beat.id, e)}
                   onDragEnd={onDragEnd}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                  }}
+                  onDrop={(e) => void onDropCard(act.n, beat.id, e)}
                   onClick={() => setEditing(beat)}
                 >
                   <div className="plot__card-top">
@@ -225,11 +299,12 @@ export function Plot() {
                       <Badge variant={STATUS_BADGE[beat.status]}>🔒</Badge>
                     )}
                     <button
+                      type="button"
                       className="plot__delete"
                       title="Delete beat"
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleDelete(beat.id);
+                        void handleDelete(beat.id);
                       }}
                     >
                       ×
@@ -261,27 +336,41 @@ export function Plot() {
         ))}
       </div>
 
-      {/* Template picker */}
-      {creating && (
+      {/* Template / beat picker for the selected Act */}
+      {creatingAct !== null && (
         <Modal
-          open={creating}
-          title="Add beats"
-          onClose={() => setCreating(false)}
+          open={creatingAct !== null}
+          title={`Add to Act ${creatingAct === 1 ? "I" : creatingAct === 2 ? "II" : "III"}`}
+          onClose={() => setCreatingAct(null)}
           footer={
-            <Button variant="ghost" onClick={() => setCreating(false)}>
+            <Button variant="ghost" onClick={() => setCreatingAct(null)}>
               Cancel
             </Button>
           }
         >
           <div className="plot__templates">
             <p className="muted plot__templates-hint">
-              Start from a structural template, or add a single blank beat.
+              Add a beat to Act {creatingAct}, or apply a full structural template across all acts.
             </p>
+            <div className="plot__template-types">
+              {TEMPLATE_TYPES.map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  className="plot__template plot__template--type"
+                  onClick={() => void handleAdd(creatingAct, type)}
+                >
+                  <Badge variant={TYPE_BADGE[type]}>{`+ ${TYPE_LABELS[type]}`}</Badge>
+                </button>
+              ))}
+            </div>
+            <div className="plot__templates-divider">or seed a full template</div>
             {PLOT_TEMPLATES.map((template) => (
               <button
                 key={template.id}
+                type="button"
                 className="plot__template"
-                onClick={() => handleTemplate(template)}
+                onClick={() => void handleTemplate(template)}
               >
                 <div>
                   <div className="plot__template-name">{template.name}</div>
@@ -290,18 +379,6 @@ export function Plot() {
                 <span className="plot__template-count">{template.beats.length} beats</span>
               </button>
             ))}
-            <div className="plot__templates-divider">or add one beat</div>
-            <div className="plot__template-types">
-              {TEMPLATE_TYPES.map((type) => (
-                <button
-                  key={type}
-                  className="plot__template plot__template--type"
-                  onClick={() => handleAdd(1, type)}
-                >
-                  <Badge variant={TYPE_BADGE[type]}>{TYPE_LABELS[type]}</Badge>
-                </button>
-              ))}
-            </div>
           </div>
         </Modal>
       )}
@@ -360,21 +437,28 @@ function EditModal({ open, beat, onClose, onSave, onDelete, chapters, entities }
       onClose={onClose}
       footer={
         <>
-          {draft.status !== "locked" && (
+          {draft.status !== "locked" ? (
             <Button
               variant="ghost"
               onClick={() => updateField("status", "locked")}
             >
               🔒 Lock
             </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              onClick={() => updateField("status", "revised")}
+            >
+              🔓 Unlock
+            </Button>
           )}
-          <Button variant="danger" onClick={() => onDelete(draft.id)}>
+          <Button variant="danger" onClick={() => void onDelete(draft.id)}>
             Delete
           </Button>
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="accent" onClick={save}>
+          <Button variant="accent" onClick={() => void save()}>
             Save
           </Button>
         </>

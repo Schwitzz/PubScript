@@ -1,156 +1,272 @@
 /**
  * Writing-view styles (apps/web).
  *
- * The editor's own nodes are styled by @pubscript/editor/styles (scoped to
- * `.ps-editor`). This file styles the writing surface around it: the toolbar,
- * the autosave indicator, the chapter selector, and the status bar. The prose
- * column itself reuses `.ps-content` from the AppShell stylesheet.
+ * Styles the OnlyOffice / Word-style formatting toolbar, prose column,
+ * line-number gutter, focus mode, and status bar.
  */
 
-/* Fills the ps-main slot (flex: 1, overflow: hidden) with a scroll region. */
-.ps-writing-slot {
+.ps-writing {
+  display: flex;
+  flex-direction: column;
   height: 100%;
-  overflow: auto;
+  overflow: hidden;
 }
 
-/* Toolbar: chapter selector left, autosave indicator right. */
+/* OnlyOffice / Word-inspired icon formatting ribbon */
 .ps-writing-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 5;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 44px;
-  padding: 6px 24px;
-  background: color-mix(in srgb, var(--ps-surface) 88%, transparent);
-  backdrop-filter: blur(8px);
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 14px;
+  background: var(--ps-surface);
   border-bottom: 1px solid var(--ps-border);
+  font-family: var(--ps-font-ui);
+  flex: none;
+  z-index: 5;
+}
+:root[data-density="compact"] .ps-writing-toolbar {
+  padding: 4px 10px;
+  gap: 4px;
 }
 
-/* Chapter selector. */
-.ps-chapter-select {
+.ps-toolbar-group {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
 }
 
-.ps-chapter-select-label {
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--ps-text-muted);
+.ps-toolbar-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--ps-border);
+  margin: 0 3px;
+  flex-shrink: 0;
 }
 
-.ps-chapter-select select {
-  appearance: none;
-  font: inherit;
-  font-size: 14px;
-  color: var(--ps-text);
-  background: var(--ps-surface-2);
+.ps-toolbar-select {
+  height: 28px;
+  padding: 0 8px;
   border: 1px solid var(--ps-border);
-  border-radius: 8px;
-  padding: 6px 30px 6px 10px;
+  border-radius: 6px;
+  background: var(--ps-surface-2);
+  color: var(--ps-text);
+  font-family: var(--ps-font-ui);
+  font-size: 12.5px;
   cursor: pointer;
-  max-width: 320px;
-  transition: border-color 0.15s ease, background 0.15s ease;
-  background-image: linear-gradient(45deg, transparent 50%, var(--ps-text-muted) 50%),
-    linear-gradient(135deg, var(--ps-text-muted) 50%, transparent 50%);
-  background-position: calc(100% - 16px) calc(0.6em), calc(100% - 11px) calc(0.6em);
-  background-size: 5px 5px, 5px 5px;
-  background-repeat: no-repeat;
 }
-
-.ps-chapter-select select:hover {
-  background-color: var(--ps-border);
+.ps-toolbar-select:hover {
+  border-color: var(--ps-text-muted);
 }
-
-.ps-chapter-select select:focus {
+.ps-toolbar-select:focus {
   outline: none;
   border-color: var(--ps-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ps-accent) 30%, transparent);
+}
+.ps-toolbar-chapter-select {
+  max-width: 190px;
+  font-weight: 600;
+}
+.ps-toolbar-font-select {
+  max-width: 145px;
+}
+.ps-toolbar-size-select {
+  width: 68px;
+}
+.ps-toolbar-compact-select {
+  border: none;
+  background: transparent;
+  padding: 0 4px;
+  height: 26px;
 }
 
-/* Autosave indicator. */
-.ps-autosave-indicator {
+.ps-toolbar-icon-select {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 12.5px;
+  gap: 3px;
+  padding: 0 4px 0 6px;
+  height: 28px;
+  border: 1px solid var(--ps-border);
+  border-radius: 6px;
+  background: var(--ps-surface-2);
+  color: var(--ps-text-muted);
+}
+
+.ps-tool-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ps-text-muted);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.ps-tool-icon:hover {
+  color: var(--ps-text);
+  background: var(--ps-surface-2);
+}
+.ps-tool-icon.is-active {
+  color: var(--ps-accent);
+  border-color: color-mix(in srgb, var(--ps-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--ps-accent) 15%, transparent);
+}
+
+.ps-tool-color {
+  position: relative;
+  overflow: hidden;
+}
+.ps-tool-color-input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+/* Autosave indicator */
+.ps-autosave-indicator {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--ps-text-muted);
-  padding: 4px 10px;
+  padding: 3px 9px;
   border-radius: 999px;
   background: var(--ps-surface-2);
   border: 1px solid var(--ps-border);
   white-space: nowrap;
 }
-
 .ps-autosave-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--ps-text-muted);
-  opacity: 0.5;
   flex: none;
 }
-
 .ps-autosave-indicator[data-status="saved"] .ps-autosave-dot {
   background: var(--ps-success);
-  opacity: 1;
 }
-
 .ps-autosave-indicator[data-status="dirty"] .ps-autosave-dot {
   background: var(--ps-warning);
-  opacity: 1;
 }
-
 .ps-autosave-indicator[data-status="saving"] .ps-autosave-dot {
   background: var(--ps-accent);
-  opacity: 1;
   animation: ps-pulse 1s ease-in-out infinite;
 }
-
 @keyframes ps-pulse {
   0%, 100% { transform: scale(1); opacity: 1; }
-  50% { transform: scale(1.5); opacity: 0.5; }
+  50% { transform: scale(1.4); opacity: 0.5; }
 }
 
-/* Status bar: word count, scene count, chapter title. */
-.ps-writing-status {
-  position: sticky;
-  bottom: 0;
-  z-index: 5;
+/* Main body: scrollable editor + optional right context rail / check panel */
+.ps-writing-body {
+  flex: 1;
+  min-height: 0;
   display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 6px 24px;
-  font-size: 12px;
-  color: var(--ps-text-muted);
-  background: color-mix(in srgb, var(--ps-surface) 88%, transparent);
-  backdrop-filter: blur(8px);
-  border-top: 1px solid var(--ps-border);
+  overflow: hidden;
 }
 
-.ps-writing-status .ps-writing-status-note {
-  margin-inline-start: auto;
-  font-style: italic;
-  opacity: 0.8;
+.ps-editor-scroll {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
 }
 
-/* The editor column: reuse the prose column from the AppShell. */
+/* The prose writing surface — ONLY this element consumes the typography CSS vars */
 .ps-editor-writing {
-  padding-top: 28px;
-  padding-bottom: 80px;
+  max-width: var(--ps-font-measure, 720px);
+  margin: 0 auto;
+  padding: 36px 28px 96px;
+  font-family: var(--ps-font-body);
+  font-size: var(--ps-font-size, 16px);
+  line-height: var(--ps-font-leading, 1.7);
 }
 
 .ps-editor-writing .ps-editor {
-  min-height: 60vh;
+  min-height: 65vh;
 }
 
-/* Placeholder text inside the editor when it's empty. */
+/* Highlight mark */
+.ps-mark-highlight,
+.ProseMirror mark {
+  background: color-mix(in srgb, var(--ps-warning) 38%, transparent);
+  color: inherit;
+  padding: 0 2px;
+  border-radius: 3px;
+}
+
+/* First-line book indent toggle */
+.ps-editor-indent .ProseMirror > p {
+  text-indent: 1.75em;
+  margin-top: 0.35em;
+  margin-bottom: 0.35em;
+}
+
+/* Line numbers in the editor left gutter */
+.ps-editor-linenumbers .ProseMirror {
+  counter-reset: ps-line;
+  padding-left: 44px;
+  position: relative;
+}
+.ps-editor-linenumbers .ProseMirror > * {
+  counter-increment: ps-line;
+  position: relative;
+}
+.ps-editor-linenumbers .ProseMirror > *::before {
+  content: counter(ps-line);
+  position: absolute;
+  left: -44px;
+  top: 0.15em;
+  width: 32px;
+  text-align: right;
+  font-family: var(--ps-font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ps-text-muted);
+  opacity: 0.6;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* Focus mode: dim non-active blocks while keeping the active block at full opacity */
+.ps-editor-focus .ProseMirror > * {
+  opacity: 0.22;
+  transition: opacity 0.15s ease;
+}
+.ps-editor-focus .ProseMirror > .ps-focus-active {
+  opacity: 1;
+  transition: opacity 0.08s ease;
+}
+
+/* Status bar */
+.ps-writing-status {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 6px 18px;
+  font-size: 12px;
+  font-family: var(--ps-font-ui);
+  color: var(--ps-text-muted);
+  background: var(--ps-surface);
+  border-top: 1px solid var(--ps-border);
+  flex: none;
+}
+.ps-writing-status .ps-writing-status-note {
+  margin-inline-start: auto;
+  font-style: italic;
+  color: var(--ps-text);
+  opacity: 0.85;
+}
+
+/* Placeholder text inside the editor when it's empty */
 .ps-editor .ProseMirror p.is-editor-empty::before {
   content: attr(data-placeholder);
   color: var(--ps-text-muted);
@@ -160,16 +276,12 @@
   height: 0;
 }
 
-/* ── Spell & grammar squiggle decorations ─────────────────────────── */
-
-/* Red squiggle under misspelled words. */
+/* Spell & grammar squiggle decorations */
 .ps-spell-deco {
   text-decoration: underline wavy var(--ps-danger, #e5484d);
   text-decoration-thickness: 1.5px;
   text-underline-offset: 3px;
 }
-
-/* Blue squiggle under grammar/style issues. */
 .ps-grammar-deco {
   text-decoration: underline wavy var(--ps-accent, #7c8bf5);
   text-decoration-thickness: 1.5px;
