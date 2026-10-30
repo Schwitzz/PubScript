@@ -21,6 +21,7 @@ const TITLES: Record<string, string> = {
 export interface TopbarProps {
   onOpenPalette?: () => void;
   onOpenExport: () => void;
+  onOpenImport?: () => void;
 }
 
 function entityName(e: Entity): string {
@@ -28,7 +29,7 @@ function entityName(e: Entity): string {
   return (e.body || "Untitled note").slice(0, 48);
 }
 
-export function Topbar({ onOpenExport }: TopbarProps) {
+export function Topbar({ onOpenExport, onOpenImport }: TopbarProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
@@ -175,6 +176,18 @@ export function Topbar({ onOpenExport }: TopbarProps) {
       >
         <span>✨ AI</span>
       </button>
+
+      {onOpenImport && (
+        <button
+          type="button"
+          className="ps-nav-item"
+          onClick={onOpenImport}
+          style={{ width: "auto", padding: "6px 10px" }}
+          title="Import manuscript (.docx, .odt, .epub, .md, .txt, .html, .rtf, .json)"
+        >
+          <span>Import</span>
+        </button>
+      )}
 
       <button
         type="button"

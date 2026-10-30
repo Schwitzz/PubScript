@@ -22,6 +22,7 @@ import {
   type ProjectMeta,
   type StorageAdapter,
 } from "@pubscript/core";
+import type { ImportedManuscript } from "@pubscript/exporters";
 import { storageLocal } from "@pubscript/core/local";
 import { createUlid } from "@pubscript/core";
 import { create } from "zustand";
@@ -113,6 +114,11 @@ interface ProjectStore {
   openProject: (id: string) => Promise<void>;
   /** Create a new project with optional structural template and chapter skeleton. */
   createProjectWithScaffold: (opts: CreateProjectScaffoldOptions) => Promise<ProjectMeta>;
+  /** Import a parsed manuscript as either a new project or chapters in the active project. */
+  importManuscript: (
+    parsed: ImportedManuscript,
+    opts: { mode: "new-project" | "append-chapters"; title?: string },
+  ) => Promise<void>;
   /** Delete a project by id. */
   deleteProject: (id: string) => Promise<void>;
 
@@ -630,6 +636,109 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
         owned: true,
       };
       return meta;
+    },
+
+    importManuscript: async (parsed, opts) => {
+      if (autosave) {
+        await autosave.flush();
+      }
+      const adapter = get().adapter ?? storageLocal;
+
+      if (opts.mode === "append-chapters" && get().project) {
+        const project = get().project!;
+        let bookId = get().activeBookId;
+        if (!bookId) {
+          const books = await adapter.listBooks(project.id);
+          bookId =
+            books[0]?.id ??
+            (await adapter.createBook({ projectId: project.id, title: "Book One" })).id;
+        }
+        let firstNewChapterId: string | null = null;
+        for (const ch of parsed.chapters) {
+          const cid = createUlid();
+          if (!firstNewChapterId) firstNewChapterId = cid;
+          await adapter.saveDocument({
+            id: cid,
+            projectId: project.id,
+            bookId,
+            title: ch.title || "Imported Chapter",
+            doc: ch.doc,
+            rev: 0,
+          });
+        }
+        const updatedChapters = await adapter.listChapters(bookId);
+        const projectStats = await computeAllProjectStats(adapter, get().projects);
+        const revisionsByChapter = loadProjectRevisions(project.id, updatedChapters);
+        set({
+          activeBookId: bookId,
+          chapters: updatedChapters,
+          activeChapterId: firstNewChapterId ?? get().activeChapterId,
+          projectStats,
+          revisionsByChapter,
+          docExternalRev: get().docExternalRev + 1,
+        });
+        return;
+      }
+
+      // Create a new project from the imported manuscript
+      const projectTitle = opts.title?.trim() || parsed.title || "Imported Manuscript";
+      const created = await adapter.createProject({
+        title: projectTitle,
+        cover: { color: "#7c8bf5" },
+      });
+      const book = await adapter.createBook({
+        projectId: created.id,
+        title: "Book One",
+      });
+
+      for (const ch of parsed.chapters) {
+        await adapter.saveDocument({
+          id: createUlid(),
+          projectId: created.id,
+          bookId: book.id,
+          title: ch.title || "Chapter 1",
+          doc: ch.doc,
+          rev: 0,
+        });
+      }
+
+      if (parsed.entities && parsed.entities.length > 0) {
+        for (const ent of parsed.entities) {
+          await adapter.saveEntity({ ...ent, id: createUlid(), projectId: created.id });
+        }
+      }
+      if (parsed.plotBeats && parsed.plotBeats.length > 0) {
+        for (const beat of parsed.plotBeats) {
+          await adapter.savePlotBeat({ ...beat, id: createUlid(), projectId: created.id });
+        }
+      }
+      if (parsed.board) {
+        await adapter.saveBoard({
+          ...parsed.board,
+          id: `board-${created.id}`,
+          projectId: created.id,
+        });
+      } else {
+        await adapter.saveBoard({
+          id: `board-${created.id}`,
+          projectId: created.id,
+          nodes: [
+            {
+              id: createUlid(),
+              type: "note",
+              position: { x: 120, y: 120 },
+              data: {
+                title: projectTitle,
+                text: projectTitle,
+                body: `Imported from ${parsed.formatLabel} (${parsed.totalWords.toLocaleString()} words)`,
+              },
+            },
+          ],
+          edges: [],
+        });
+      }
+
+      await get().openProject(created.id);
     },
 
     deleteProject: async (id: string) => {

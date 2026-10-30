@@ -3,6 +3,7 @@ import { Routes, Route } from "react-router-dom";
 import { Sidebar, Topbar, CommandPalette, SplashScreen } from "./components/index.js";
 import { AuthGate } from "./components/AuthGate.js";
 import { ExportDialog } from "./features/export/ExportDialog.js";
+import { ImportDialog } from "./features/import/ImportDialog.js";
 import { AISidebar } from "./features/ai/AISidebar.js";
 import { ToastViewport } from "@pubscript/ui";
 import { useSettings } from "./store/settings.js";
@@ -30,6 +31,7 @@ const NAV = [
 export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const navCollapsed = useSettings((s) => s.navCollapsed);
   const aiSidebarOpen = useSettings((s) => s.aiSidebarOpen);
   const focusMode = useSettings((s) => s.focusMode);
@@ -50,7 +52,11 @@ export default function App() {
       <div className={`ps-app${navCollapsed ? " is-nav-collapsed" : ""}${aiSidebarOpen ? " is-ai-open" : ""}${focusMode ? " is-focus-mode" : ""}`}>
         <SplashScreen />
         <Sidebar nav={NAV} />
-        <Topbar onOpenPalette={() => setPaletteOpen(true)} onOpenExport={() => setExportOpen(true)} />
+        <Topbar
+          onOpenPalette={() => setPaletteOpen(true)}
+          onOpenExport={() => setExportOpen(true)}
+          onOpenImport={() => setImportOpen(true)}
+        />
         <div className="ps-workspace-row">
           <main className="ps-main">
             <Routes>
@@ -70,6 +76,7 @@ export default function App() {
         </div>
 
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} nav={NAV} />
+        <ImportDialog open={importOpen} onClose={() => setImportOpen(false)} />
         <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
         <ToastViewport />
       </div>

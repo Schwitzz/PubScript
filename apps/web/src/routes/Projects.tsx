@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Badge, Button, EmptyState, Input, Modal, Select, toast } from "@pubscript/ui";
 import { useProjectStore } from "../store/project-store.js";
 import { PLOT_TEMPLATES } from "../features/plot/templates.js";
+import { ImportDialog } from "../features/import/ImportDialog.js";
 
 type WizardMode = "tutorial" | "manual";
 
@@ -88,6 +89,7 @@ export function Projects() {
   } = useProjectStore();
 
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [wizardMode, setWizardMode] = useState<WizardMode>("tutorial");
   const [tutorialStep, setTutorialStep] = useState<1 | 2 | 3 | 4>(1);
   const [answers, setAnswers] = useState<TutorialAnswers>({
@@ -200,9 +202,14 @@ export function Projects() {
             Switch between manuscripts, start a guided story template, or manage existing projects.
           </p>
         </div>
-        <Button variant="primary" onClick={openWizard}>
-          + New project
-        </Button>
+        <div style={{ display: "flex", gap: 8 }}>
+          <Button variant="secondary" onClick={() => setImportOpen(true)}>
+            📥 Import from File
+          </Button>
+          <Button variant="primary" onClick={openWizard}>
+            + New project
+          </Button>
+        </div>
       </div>
 
       {projects.length === 0 ? (
@@ -613,6 +620,11 @@ export function Projects() {
           )}
         </Modal>
       )}
+      <ImportDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        defaultMode="new-project"
+      />
     </div>
   );
 }

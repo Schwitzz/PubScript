@@ -132,3 +132,4 @@ export { exportEpub } from "./epub.js";
 export { exportDocx } from "./docx.js";
 export { exportOdt } from "./odt.js";
 export { exportPdf } from "./pdf.js";
+export * from "./importer.js";
