@@ -2,9 +2,7 @@
 
 **A self-hostable, multi-user writing studio for novelists — one codebase that runs as a web app and as a native desktop app, with a local-first AI co-writing engine built in.**
 
-> This file is the single source of truth for *what* we are building and *why*.
-> The `CHUNK#n.md` files are the executable, step-by-step work orders for *how*.
-> A human and a strictly-instructed coding agent can both follow them.
+> This file is the single source of truth for the architecture, design decisions, and data model of PubScript.
 
 ---
 
@@ -89,24 +87,23 @@ The **StorageAdapter contract** (defined once in `packages/core`) is the seam th
 
 ```
 PubScript/
-├── PLAN.md                     ← this file
-├── CHUNK#1.md … CHUNK#11.md    ← executable work orders
+├── PLAN.md                     ← architecture & design specification
+├── README.md                   ← installation, quickstart & usage guide
 ├── package.json                ← pnpm workspace root
 ├── pnpm-workspace.yaml
 ├── apps/
-│   └── web/                    ← the React 19 app (Vite). Runs in browser AND in Tauri.
-├── desktop/                    ← Tauri 2 shell (Rust). Loads apps/web's build.
+│   └── web/                    ← the React 19 app (Vite)
+├── desktop/                    ← Native Linux desktop shell & .deb packager
 ├── packages/
 │   ├── core/                   ← domain types, IDs, time, token budget, StorageAdapter contract
 │   ├── ui/                     ← design tokens, theme engine, app shell, component kit
 │   ├── editor/                 ← TipTap schema, decorations, spellcheck integration
-│   ├── boards/                 ← React Flow whiteboard, beat board, timeline
 │   ├── exporters/              ← md / html / epub / docx / odt / pdf + shared flat model
 │   └── ai/                     ← provider adapters, role engine, context builder, suggestion protocol
 ├── server/                     ← Fastify + SQLite: auth, multi-tenant, WS, admin, AI proxy
-├── docker/                     ← Dockerfile, compose.yaml, entrypoint, backup scripts
-├── .github/workflows/          ← CI (lint, typecheck, test, build, docker, desktop matrix)
-└── docs/                       ← ADRs, data model reference, AI role prompts, parity matrix
+├── docker/                     ← Dockerfile, compose.yaml, entrypoint
+├── .github/workflows/          ← CI (lint, typecheck, test, contract, build, docker)
+└── docs/                       ← Data model reference & conventions
 ```
 
 ### 3.3 Data model (core domain)
@@ -261,41 +258,12 @@ Desktop adds: native file-system access (open/save anywhere), system print-to-PD
 
 ---
 
-## 9. Execution Plan — the chunks
-
-Each chunk is a 1–3 day work order in `CHUNK#n.md`, written so a human *or* a strictly-instructed coding agent can execute it top-to-bottom. Each has prerequisites, numbered steps with exact paths/commands, and testable acceptance criteria.
-
-| # | Chunk | ~Days | Status | Delivers |
-|---|---|---|---|---|
-| 1 | **Scaffold & Foundations** | 1 | ✅ Done | Monorepo, strict TS, tooling, app shell, theme system, CI, settings store |
-| 2 | **Data Model, Storage & Auth** | 3 | ✅ Done | Full domain types, StorageAdapter, Local + Server adapters, Fastify auth/multi-tenant, autosave, contract tests |
-| 3 | **Writing Surface** | 3 | ✅ Done | TipTap editor ✅, document tree ✅, focus mode ✅, Markdown I/O ✅, autosave ✅, writing view wired to storage adapter ✅, fonts/logo ✅ |
-| 4 | **Characters & World-Building** | 2 | ✅ Done | Entity schema ✅, character sheets ✅, world items ✅, fuzzy search ✅, mentions ✅, backlinks ✅, entity UI (sheets/search/relationships/map) ✅, consistency UI ✅, palette search ✅, context rail ✅, seed extension ✅, DATA_MODEL.md ✅ |
-| 5 | **Plot & Whiteboard** | 3 | ✅ Done | Beat board + templates ✅, timeline ✅, React Flow whiteboard ✅, cross-links ✅, status/locking ✅, progress bar ✅ |
-| 6 | **Export Pipeline** | 3 | ✅ Done | MD/HTML/EPUB/DOCX/ODT + PDF, export dialog, CI validation |
-| 7 | **Spell & Grammar** | 2 | ✅ Done | hunspell-WASM spellcheck, LanguageTool grammar, decorations + panel |
-| 8 | **AI Provider Layer** | 2 | ✅ Done | Provider config + discovery, streaming, thinking params, token budget |
- | 9 | **AI Roles & Suggestions** | 3 | ✅ Done | Editor/Reader/Publisher/Co-Author, context builder, tools, accept/reject/pin in `packages/ai`, AI Settings (providers/agents/temp/ctx/prompts), and toggleable `AISidebar` (`apps/web/src/features/ai/AISidebar.tsx`) |
-| 10 | **Multi-User Admin & Sharing** | 2 | ✅ Done | Admin API, roles, project sharing, audit, multi-tenant isolation in `server/`, plus full `AdminView` web UI (`apps/web/src/features/admin/AdminView.tsx`) |
-| 11 | **Packaging, Parity & Polish** | 3 | ✅ Web + Docker + Onboarding done | Docker compose ✅, Project & Template Tutorial Wizard ✅, formatting ribbon & theme/density polish ✅ |
-
-**Total: ~27 focused working days**, sequenced so each chunk is independently shippable and testable.
-
-**Progress:** Chunks #1–#8 are complete and CI-green; #9 and #10 have their full backend/protocol layer implemented and tested but their web UI is still a stub; #11 has Docker done and the rest not started. CHUNK #1 is built and CI-green (`pnpm typecheck`, `pnpm test`, `pnpm lint`, `pnpm build` all pass; `pnpm dev` serves the themed app shell). CHUNKs #2–#7 are committed and CI-green. CHUNK #4's data layer (entity schema, fuzzy search, backlinks, consistency check, `@mention` autocomplete) and entity UI layer (character/world sheets, fuzzy search, relationship editor + map, consistency UI, palette search, context rail, seed extension, `docs/DATA_MODEL.md`) are all built and green. CHUNK #5 delivers the plot & whiteboard surface: a beat board with genre templates (Three-Act, Save-the-Cat, Seven-Point, Custom), status/locking and a progress bar, a filterable timeline, and a React Flow 11 whiteboard with chapter/entity cross-links and an "Add beats to board" import. CHUNK #6 delivers the export pipeline: a shared flat model feeding Markdown, single-file HTML, EPUB 3, DOCX, ODT, and PDF exporters, plus an ExportDialog and golden-file + round-trip tests with deterministic ZIP/PDF metadata. CHUNK #7 delivers offline spellcheck (hunspell compiled to WASM, runs fully in-browser) and optional self-hostable LanguageTool grammar/style checking, rendered as inline red/blue squiggles with a side panel to jump/apply/ignore/add-to-dictionary; dictionaries are base64-decoded browser-safe (atob + TextDecoder), spell + grammar hits merge into a single decoration pipeline, and a docker compose snippet runs LanguageTool opt-in. Remaining chunk-level items (Playwright E2E + 200-node perf tests) are blocked on E2E infrastructure that is not yet in the repo; unit + contract tests cover the new logic.
-
----
-
-## 10. Risks & Mitigations
+## 9. Risks & Mitigations
 
 | Risk | Mitigation |
 |---|---|
-| Tauri cross-OS packaging friction (esp. macOS notarization) | Linux-first; treat Windows as a CI matrix; macOS notarization is explicit later polish, not a v1 blocker |
-| Large-document editor performance | ProseMirror is built for this; we add perf budgets + Playwright timing tests and keep decorations memoized |
-| AI suggestion rendering over live-editing text (range drift) | Suggestions carry stable node anchors, not raw offsets; re-resolved on every transaction |
-| Local vs. server data divergence | Contract test suite enforces identical behavior; local mode is clearly labeled in the UI |
-| EPUB/ODT spec edge cases | Golden-file tests + `epubcheck` in CI; DOCX via the maintained `docx` package |
-| Scope creep in AI roles | Roles are prompt + tools, not new UI surfaces; the suggestion protocol is the single integration point |
-
----
-
-*Status (verified Oct 2026): Chunks #1–#10 are complete and CI-green (`pnpm typecheck`, `pnpm test`, `pnpm lint`, `pnpm build` all pass; `pnpm dev` serves the app shell on `:5173`; the API server runs on `:8081`). Both the AI Studio toggleable sidebar + provider/agent settings (`AISidebar.tsx`, `Settings.tsx`) and the Admin user/audit management UI (`AdminView.tsx`) are wired and verified. Chunk #11 has Docker packaging, the guided project/template onboarding wizard, OnlyOffice-style formatting toolbar, and theme/density/typography polish complete.*
+| Large-document editor performance | ProseMirror is built for this; decorations and spellcheck runs are debounced and block-scoped |
+| AI suggestion rendering over live-editing text (range drift) | Suggestions carry verbatim text anchors (`originalText`), re-resolved on inline edits |
+| Local vs. server data divergence | Contract test suite enforces identical behavior across `LocalAdapter` and `ServerAdapter` |
+| EPUB/ODT spec edge cases | Golden-file tests in CI; deterministic timestamps across ZIP/PDF formats |
+| Scope creep in AI roles | Roles are prompt + tools, unified under a single inline suggestion and session notes protocol |
