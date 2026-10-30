@@ -21,7 +21,6 @@ const NAV = [
   { to: "/plot", label: "Plot", icon: "🗺", end: false },
   { to: "/timeline", label: "Timeline", icon: "📅", end: false },
   { to: "/whiteboard", label: "Whiteboard", icon: "🧩", end: false },
-  { to: "/ai", label: "AI", icon: "✨", end: false },
   { to: "/projects", label: "Projects", icon: "📁", end: false },
   { to: "/settings", label: "Settings", icon: "⚙", end: false },
   { to: "/admin", label: "Admin", icon: "🛠", end: false },

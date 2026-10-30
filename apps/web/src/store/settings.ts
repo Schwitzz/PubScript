@@ -250,6 +250,7 @@ export interface AppSettings {
   // Navigation & AI Sidebars
   navCollapsed: boolean;
   aiSidebarOpen: boolean;
+  aiSidebarWidth: number;
   // Spell & grammar (Chunk #7)
   enableSpellcheck: boolean;
   enableGrammarCheck: boolean;
@@ -278,6 +279,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   focusMode: false,
   navCollapsed: false,
   aiSidebarOpen: false,
+  aiSidebarWidth: 370,
   // Spell & grammar (Chunk #7)
   enableSpellcheck: true,
   enableGrammarCheck: false,

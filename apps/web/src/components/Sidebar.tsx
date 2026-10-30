@@ -1,4 +1,5 @@
 import { NavLink, useNavigate } from "react-router-dom";
+import { toast } from "@pubscript/ui";
 import { useProjectStore } from "../store/project-store.js";
 import { useSettings } from "../store/settings.js";
 
@@ -39,14 +40,24 @@ function totalWords(chapters: ChapterDoc[]): number {
 
 export function Sidebar({ nav }: SidebarProps) {
   const navigate = useNavigate();
+  const projects = useProjectStore((s) => s.projects);
   const project = useProjectStore((s) => s.project);
+  const openProject = useProjectStore((s) => s.openProject);
   const chapters = useProjectStore((s) => s.chapters);
   const navCollapsed = useSettings((s) => s.navCollapsed);
-  const aiSidebarOpen = useSettings((s) => s.aiSidebarOpen);
   const setSettings = useSettings((s) => s.set);
 
   const title = project?.title ?? "Untitled project";
   const wordCount = totalWords(chapters);
+
+  const handleSelectProject = async (id: string) => {
+    if (!id || id === project?.id) return;
+    await openProject(id);
+    const next = useProjectStore.getState().project;
+    if (next) {
+      toast.info(`Switched to "${next.title}"`);
+    }
+  };
 
   return (
     <aside className={`ps-sidebar${navCollapsed ? " is-collapsed" : ""}`}>
@@ -76,22 +87,47 @@ export function Sidebar({ nav }: SidebarProps) {
       </div>
 
       {!navCollapsed && <div className="ps-nav-section-title">Project</div>}
-      <button
-        type="button"
-        className="ps-nav-item"
-        title={`${title} (${chapters.length} chapters · ${wordCount.toLocaleString()} words)`}
-        onClick={() => navigate("/projects")}
-      >
-        <span className="ps-nav-icon">📖</span>
-        {!navCollapsed && (
-          <span className="ps-nav-label">
-            <div style={{ fontWeight: 600 }}>{title}</div>
-            <div style={{ fontSize: 12, opacity: 0.65 }}>
-              {chapters.length} chapter{chapters.length === 1 ? "" : "s"} · {wordCount.toLocaleString()} words
-            </div>
-          </span>
-        )}
-      </button>
+      {navCollapsed ? (
+        <label
+          className="ps-nav-item ps-project-switcher-collapsed"
+          title={`Select Project — Current: ${title} (${chapters.length} chapters · ${wordCount.toLocaleString()} words)`}
+        >
+          <span className="ps-nav-icon">📖</span>
+          <select
+            aria-label="Select Project"
+            className="ps-project-switcher-native-overlay"
+            value={project?.id ?? ""}
+            onChange={(e) => void handleSelectProject(e.target.value)}
+          >
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <div className="ps-sidebar-project-box">
+          <div className="ps-sidebar-project-row">
+            <span className="ps-nav-icon">📖</span>
+            <select
+              aria-label="Select Project"
+              className="ps-select ps-sidebar-project-select"
+              value={project?.id ?? ""}
+              onChange={(e) => void handleSelectProject(e.target.value)}
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="ps-sidebar-project-meta">
+            {chapters.length} chapter{chapters.length === 1 ? "" : "s"} · {wordCount.toLocaleString()} words
+          </div>
+        </div>
+      )}
 
       {!navCollapsed && (
         <div className="ps-nav-section-title" style={{ marginTop: 12 }}>
@@ -99,34 +135,18 @@ export function Sidebar({ nav }: SidebarProps) {
         </div>
       )}
       <nav className="ps-sidebar-nav">
-        {nav.map((item) => {
-          if (item.to === "/ai") {
-            return (
-              <button
-                key={item.to}
-                type="button"
-                title={`${item.label} (Toggle AI Sidebar)`}
-                className={`ps-nav-item${aiSidebarOpen ? " is-active" : ""}`}
-                onClick={() => setSettings({ aiSidebarOpen: !aiSidebarOpen })}
-              >
-                <span className="ps-nav-icon">{item.icon}</span>
-                {!navCollapsed && <span className="ps-nav-label">{item.label}</span>}
-              </button>
-            );
-          }
-          return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end ?? false}
-              title={item.label}
-              className={({ isActive }) => `ps-nav-item${isActive ? " is-active" : ""}`}
-            >
-              <span className="ps-nav-icon">{item.icon}</span>
-              {!navCollapsed && <span className="ps-nav-label">{item.label}</span>}
-            </NavLink>
-          );
-        })}
+        {nav.map((item) => (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={item.end ?? false}
+            title={item.label}
+            className={({ isActive }) => `ps-nav-item${isActive ? " is-active" : ""}`}
+          >
+            <span className="ps-nav-icon">{item.icon}</span>
+            {!navCollapsed && <span className="ps-nav-label">{item.label}</span>}
+          </NavLink>
+        ))}
       </nav>
     </aside>
   );
