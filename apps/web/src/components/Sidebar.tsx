@@ -38,17 +38,36 @@ function totalWords(chapters: ChapterDoc[]): number {
   return total;
 }
 
+function formatRevTime(iso: string): string {
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
 export function Sidebar({ nav }: SidebarProps) {
   const navigate = useNavigate();
   const projects = useProjectStore((s) => s.projects);
   const project = useProjectStore((s) => s.project);
   const openProject = useProjectStore((s) => s.openProject);
   const chapters = useProjectStore((s) => s.chapters);
+  const activeChapterId = useProjectStore((s) => s.activeChapterId);
+  const revisionsByChapter = useProjectStore((s) => s.revisionsByChapter);
+  const restoreRevision = useProjectStore((s) => s.restoreRevision);
   const navCollapsed = useSettings((s) => s.navCollapsed);
+  const autoSave = useSettings((s) => s.autoSave);
   const setSettings = useSettings((s) => s.set);
 
   const title = project?.title ?? "Untitled project";
   const wordCount = totalWords(chapters);
+  const activeChapter =
+    chapters.find((c) => c.id === activeChapterId) ?? chapters[0] ?? null;
+  const activeRevisions = activeChapter
+    ? (revisionsByChapter[activeChapter.id] ?? [])
+    : [];
 
   const handleSelectProject = async (id: string) => {
     if (!id || id === project?.id) return;
@@ -56,6 +75,14 @@ export function Sidebar({ nav }: SidebarProps) {
     const next = useProjectStore.getState().project;
     if (next) {
       toast.info(`Switched to "${next.title}"`);
+    }
+  };
+
+  const handleRestoreRev = async (revId: string, revNum: number) => {
+    if (!activeChapter) return;
+    const ok = await restoreRevision(activeChapter.id, revId);
+    if (ok) {
+      toast.success(`Restored autosave rev #${revNum} for "${activeChapter.title}"`);
     }
   };
 
@@ -148,6 +175,52 @@ export function Sidebar({ nav }: SidebarProps) {
           </NavLink>
         ))}
       </nav>
+
+      {!navCollapsed && autoSave && activeChapter && (
+        <div className="ps-sidebar-revisions">
+          <div className="ps-nav-section-title" style={{ marginTop: 14, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span>Autosave Revisions</span>
+            <span style={{ fontFamily: "var(--ps-font-mono)", fontSize: 10 }}>
+              rev #{activeChapter.rev || 1}
+            </span>
+          </div>
+          <div className="ps-sidebar-revisions-sub">
+            {activeChapter.title}
+          </div>
+          <div className="ps-sidebar-revisions-list">
+            {activeRevisions.length === 0 ? (
+              <div style={{ fontSize: 11, color: "var(--ps-text-muted)", padding: "4px 2px" }}>
+                No autosave revisions yet.
+              </div>
+            ) : (
+              activeRevisions.slice(0, 8).map((rev, idx) => (
+                <div key={rev.id} className="ps-sidebar-rev-item">
+                  <div className="ps-sidebar-rev-info">
+                    <span className="ps-sidebar-rev-num">rev #{rev.rev}</span>
+                    <span className="ps-sidebar-rev-meta">
+                      {rev.wordCount}w · {formatRevTime(rev.savedAt)}
+                    </span>
+                  </div>
+                  {idx === 0 ? (
+                    <span className="ps-sidebar-rev-current" title={rev.label}>
+                      Current
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ps-sidebar-rev-restore"
+                      title={`Restore ${activeChapter.title} to autosave rev #${rev.rev} (${rev.wordCount} words)`}
+                      onClick={() => void handleRestoreRev(rev.id, rev.rev)}
+                    >
+                      ↺ Restore rev #{rev.rev}
+                    </button>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
     </aside>
   );
 }

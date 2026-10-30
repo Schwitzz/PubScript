@@ -34,6 +34,17 @@ export interface ProjectSummaryStats {
   chapterCount: number;
 }
 
+export interface AutosaveRevision {
+  id: string;
+  chapterId: string;
+  chapterTitle: string;
+  rev: number;
+  wordCount: number;
+  savedAt: string;
+  label: string;
+  doc: Chapter["doc"];
+}
+
 export interface CreateProjectScaffoldOptions {
   title: string;
   coverColor?: string;
@@ -70,11 +81,13 @@ interface ProjectStore {
   chapters: Chapter[];
   activeChapterId: string | null;
   highlightedLine: number | null;
+  highlightedText: string | null;
   highlightSeq: number;
   docExternalRev: number;
   status: "idle" | "loading" | "ready";
   error: string | null;
   autosave: AutosaveState;
+  revisionsByChapter: Record<string, AutosaveRevision[]>;
 
   // --- entities (Chunk #4) ---
   entities: Entity[];
@@ -114,13 +127,17 @@ interface ProjectStore {
   flushAutosave: () => void;
   /** Highlight a 1-based line number on the writing surface (or null to clear). */
   setHighlightedLine: (line: number | null) => void;
-  /** Apply an AI suggestion edit to a 1-based line number in the active chapter. */
+  /** Highlight a specific verbatim text span on the writing surface (or null to clear). */
+  setHighlightedText: (text: string | null) => void;
+  /** Apply a surgical text-anchored AI suggestion edit in the active chapter. */
   applyLineEdit: (opts: {
     chapterId?: string;
     lineNumber?: number;
     originalText?: string;
     newText: string;
   }) => Promise<boolean>;
+  /** Restore a specific autosave revision for a chapter. */
+  restoreRevision: (chapterId: string, revisionId: string) => Promise<boolean>;
 
   // --- entity actions ---
   loadEntities: (kind?: string) => Promise<void>;
@@ -170,6 +187,88 @@ function emptyEntity(kind: string, projectId: string): Entity {
 
 export const useProjectStore = create<ProjectStore>((set, get) => {
   let autosave: ReturnType<typeof createAutosave> | null = null;
+  const REVISIONS_KEY_PREFIX = "pubscript.revisions.v1.";
+  const MAX_REVISIONS_PER_CHAPTER = 25;
+  let lastScheduledChapterId: string | null = null;
+  let wasAutosaveSaving = false;
+
+  function persistProjectRevisions(
+    projectId: string,
+    revisionsByChapter: Record<string, AutosaveRevision[]>,
+  ): void {
+    try {
+      localStorage.setItem(
+        `${REVISIONS_KEY_PREFIX}${projectId}`,
+        JSON.stringify(revisionsByChapter),
+      );
+    } catch {
+      /* ignore quota errors */
+    }
+  }
+
+  function loadProjectRevisions(
+    projectId: string,
+    chapters: Chapter[],
+  ): Record<string, AutosaveRevision[]> {
+    let stored: Record<string, AutosaveRevision[]> = {};
+    try {
+      const raw = localStorage.getItem(`${REVISIONS_KEY_PREFIX}${projectId}`);
+      if (raw) {
+        stored = JSON.parse(raw) as Record<string, AutosaveRevision[]>;
+      }
+    } catch {
+      /* ignore */
+    }
+    const next: Record<string, AutosaveRevision[]> = { ...stored };
+    let mutated = false;
+    for (const ch of chapters) {
+      const list = next[ch.id];
+      if (!Array.isArray(list) || list.length === 0) {
+        next[ch.id] = [
+          {
+            id: createUlid(),
+            chapterId: ch.id,
+            chapterTitle: ch.title,
+            rev: ch.rev || 1,
+            wordCount: countDocWords(ch.doc),
+            savedAt: ch.meta?.updatedAt || new Date().toISOString(),
+            label: "Baseline",
+            doc: JSON.parse(JSON.stringify(ch.doc)) as Chapter["doc"],
+          },
+        ];
+        mutated = true;
+      }
+    }
+    if (mutated) {
+      persistProjectRevisions(projectId, next);
+    }
+    return next;
+  }
+
+  function recordChapterRevision(
+    projectId: string,
+    currentMap: Record<string, AutosaveRevision[]>,
+    chapter: { id: string; title: string; doc: Chapter["doc"]; rev?: number },
+    label: string,
+  ): { nextMap: Record<string, AutosaveRevision[]>; nextRev: number } {
+    const existing = currentMap[chapter.id] ?? [];
+    const highestRev = existing.reduce((max, r) => Math.max(max, r.rev), chapter.rev ?? 0);
+    const nextRev = highestRev + 1;
+    const entry: AutosaveRevision = {
+      id: createUlid(),
+      chapterId: chapter.id,
+      chapterTitle: chapter.title,
+      rev: nextRev,
+      wordCount: countDocWords(chapter.doc),
+      savedAt: new Date().toISOString(),
+      label,
+      doc: JSON.parse(JSON.stringify(chapter.doc)) as Chapter["doc"],
+    };
+    const nextList = [entry, ...existing].slice(0, MAX_REVISIONS_PER_CHAPTER);
+    const nextMap = { ...currentMap, [chapter.id]: nextList };
+    persistProjectRevisions(projectId, nextMap);
+    return { nextMap, nextRev };
+  }
 
   async function computeAllProjectStats(
     adapter: StorageAdapter,
@@ -205,11 +304,13 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
     chapters: [],
     activeChapterId: null,
     highlightedLine: null,
+    highlightedText: null,
     highlightSeq: 0,
     docExternalRev: 0,
     status: "idle",
     error: null,
     autosave: { dirty: false, saving: false, lastSavedAt: null, status: "saved" },
+    revisionsByChapter: {},
     entities: [],
     entitiesLoaded: false,
     plotBeats: [],
@@ -245,10 +346,36 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
         const chapters = book ? await adapter.listChapters(book.id) : [];
 
         autosave = createAutosave(adapter);
-        autosave.onStatus((status) => set({ autosave: status }));
+        autosave.onStatus((status) => {
+          const completedSave = wasAutosaveSaving && !status.saving && status.status === "saved";
+          wasAutosaveSaving = status.saving;
+          if (completedSave) {
+            const st = get();
+            const chId = lastScheduledChapterId ?? st.activeChapterId;
+            const targetCh = st.chapters.find((c) => c.id === chId);
+            if (st.project && targetCh) {
+              const { nextMap, nextRev } = recordChapterRevision(
+                st.project.id,
+                st.revisionsByChapter,
+                targetCh,
+                "Autosave",
+              );
+              set({
+                autosave: status,
+                revisionsByChapter: nextMap,
+                chapters: st.chapters.map((c) =>
+                  c.id === targetCh.id ? { ...c, rev: nextRev } : c,
+                ),
+              });
+              return;
+            }
+          }
+          set({ autosave: status });
+        });
 
         const activeChapterId = chapters.length > 0 ? chapters[0]!.id : null;
         const projectStats = await computeAllProjectStats(adapter, projects);
+        const revisionsByChapter = loadProjectRevisions(project.id, chapters);
 
         set({
           adapter,
@@ -258,6 +385,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
           activeBookId: book?.id ?? null,
           chapters,
           activeChapterId,
+          revisionsByChapter,
           status: "ready",
         });
 
@@ -300,6 +428,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
       const chapters = await adapter.listChapters(book.id);
       const activeChapterId = chapters.length > 0 ? chapters[0]!.id : null;
       const projectStats = await computeAllProjectStats(adapter, projects);
+      const revisionsByChapter = loadProjectRevisions(target.id, chapters);
 
       set({
         adapter,
@@ -309,6 +438,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
         activeBookId: book.id,
         chapters,
         activeChapterId,
+        revisionsByChapter,
         entitiesLoaded: false,
         plotBeatsLoaded: false,
         boardLoaded: false,
@@ -511,6 +641,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
     },
 
     scheduleSave: (ref) => {
+      lastScheduledChapterId = ref.id;
       // Keep the in-memory chapter doc updated so switching tabs or counting words stays live.
       set((state) => {
         const nextChapters = state.chapters.map((c) =>
@@ -542,6 +673,15 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
     setHighlightedLine: (line) => {
       set((state) => ({
         highlightedLine: line,
+        ...(line === null ? { highlightedText: null } : {}),
+        highlightSeq: state.highlightSeq + 1,
+      }));
+    },
+
+    setHighlightedText: (text) => {
+      set((state) => ({
+        highlightedText: text && text.trim() ? text.trim() : null,
+        ...(text === null ? { highlightedLine: null } : {}),
         highlightSeq: state.highlightSeq + 1,
       }));
     },
@@ -553,10 +693,44 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
       const targetChapter = chapters.find((c) => c.id === targetId);
       if (!targetChapter) return false;
 
-      const blocks = Array.isArray(targetChapter.doc.content)
-        ? targetChapter.doc.content.map((b) => ({ ...b }))
+      const rawBlocks = Array.isArray(targetChapter.doc.content)
+        ? targetChapter.doc.content
         : [];
-      if (blocks.length === 0) return false;
+      if (rawBlocks.length === 0) return false;
+
+      const cloneNode = (n: Record<string, unknown>): Record<string, unknown> => ({
+        ...n,
+        ...(Array.isArray(n.content)
+          ? { content: (n.content as Record<string, unknown>[]).map(cloneNode) }
+          : {}),
+      });
+
+      const blocks = rawBlocks.map((b) => cloneNode(b as unknown as Record<string, unknown>));
+
+      const normQuotes = (s: string): string =>
+        s.replace(/[\u201C\u201D]/g, '"').replace(/[\u2018\u2019]/g, "'");
+
+      const findSpanInString = (
+        haystack: string,
+        needle: string,
+      ): { index: number; length: number } | null => {
+        if (!needle) return null;
+        const directIdx = haystack.indexOf(needle);
+        if (directIdx !== -1) {
+          return { index: directIdx, length: needle.length };
+        }
+        const normH = normQuotes(haystack);
+        const normN = normQuotes(needle);
+        const normIdx = normH.indexOf(normN);
+        if (normIdx !== -1) {
+          return { index: normIdx, length: normN.length };
+        }
+        const lowerIdx = normH.toLowerCase().indexOf(normN.toLowerCase());
+        if (lowerIdx !== -1) {
+          return { index: lowerIdx, length: normN.length };
+        }
+        return null;
+      };
 
       const extractBlockText = (b: Record<string, unknown>): string => {
         const parts: string[] = [];
@@ -572,57 +746,113 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
         return parts.join("");
       };
 
-      let targetIndex =
-        lineNumber != null && lineNumber >= 1 && lineNumber <= blocks.length
-          ? lineNumber - 1
-          : -1;
+      const needle = (originalText ?? "").trim().replace(/^["“]|["”]$/g, "").trim();
+      const replacement = newText.trim();
+      if (!replacement) return false;
 
-      if (originalText && originalText.trim()) {
-        const needle = originalText.trim();
-        if (
-          targetIndex === -1 ||
-          !extractBlockText(blocks[targetIndex]! as unknown as Record<string, unknown>).includes(needle)
-        ) {
-          const foundIdx = blocks.findIndex((b) =>
-            extractBlockText(b as unknown as Record<string, unknown>).includes(needle),
-          );
-          if (foundIdx !== -1) targetIndex = foundIdx;
+      let matchedBlockIndex = -1;
+
+      if (needle) {
+        // 1. Try surgical in-node replacement inside a single inline text node so
+        //    marks (bold/italic) and sibling nodes (mentions/footnotes) stay intact.
+        const replaceInsideTextNode = (node: Record<string, unknown>): boolean => {
+          if (typeof node.text === "string") {
+            const match = findSpanInString(node.text, needle);
+            if (match) {
+              node.text =
+                node.text.slice(0, match.index) +
+                replacement +
+                node.text.slice(match.index + match.length);
+              return true;
+            }
+          }
+          if (Array.isArray(node.content)) {
+            for (const child of node.content) {
+              if (child && typeof child === "object" && replaceInsideTextNode(child as Record<string, unknown>)) {
+                return true;
+              }
+            }
+          }
+          return false;
+        };
+
+        // Prefer the block near lineNumber if provided, otherwise search all blocks
+        const candidateOrder = blocks.map((_, i) => i);
+        if (lineNumber != null && lineNumber >= 1 && lineNumber <= blocks.length) {
+          const preferred = lineNumber - 1;
+          candidateOrder.sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred));
         }
+
+        for (const idx of candidateOrder) {
+          if (replaceInsideTextNode(blocks[idx]!)) {
+            matchedBlockIndex = idx;
+            break;
+          }
+        }
+
+        // 2. Fallback: if the needle spans across multiple inline nodes in a block,
+        //    replace ONLY the matched span within that block's full text (never the whole block!).
+        if (matchedBlockIndex === -1) {
+          for (const idx of candidateOrder) {
+            const block = blocks[idx]!;
+            const fullText = extractBlockText(block);
+            const match = findSpanInString(fullText, needle);
+            if (match) {
+              const updatedFullText =
+                fullText.slice(0, match.index) +
+                replacement +
+                fullText.slice(match.index + match.length);
+              const safeType =
+                block.type === "heading" || block.type === "codeBlock"
+                  ? (block.type as string)
+                  : "paragraph";
+              blocks[idx] = {
+                type: safeType,
+                ...(block.attrs && typeof block.attrs === "object"
+                  ? { attrs: block.attrs as Record<string, unknown> }
+                  : {}),
+                ...(updatedFullText.trim()
+                  ? { content: [{ type: "text", text: updatedFullText }] }
+                  : {}),
+              };
+              matchedBlockIndex = idx;
+              break;
+            }
+          }
+        }
+
+        // 3. SAFETY: If originalText was specified and does not exist anywhere in the
+        //    chapter, NEVER overwrite a whole line or default to block 0!
+        if (matchedBlockIndex === -1) {
+          return false;
+        }
+      } else if (lineNumber != null && lineNumber >= 1 && lineNumber <= blocks.length) {
+        // Legacy fallback only when no originalText anchor was provided at all:
+        // map 1-based non-empty line index to the corresponding non-empty block.
+        const nonEmptyIndices = blocks
+          .map((b, idx) => ({ idx, text: extractBlockText(b).trim() }))
+          .filter((x) => x.text.length > 0);
+        const mapped = nonEmptyIndices[lineNumber - 1]?.idx ?? lineNumber - 1;
+        const oldBlock = blocks[mapped]!;
+        const safeType =
+          oldBlock.type === "heading" || oldBlock.type === "codeBlock"
+            ? (oldBlock.type as string)
+            : "paragraph";
+        blocks[mapped] = {
+          type: safeType,
+          ...(oldBlock.attrs && typeof oldBlock.attrs === "object"
+            ? { attrs: oldBlock.attrs as Record<string, unknown> }
+            : {}),
+          content: [{ type: "text", text: replacement }],
+        };
+        matchedBlockIndex = mapped;
+      } else {
+        return false;
       }
-
-      if (targetIndex === -1) {
-        targetIndex = 0;
-      }
-
-      const oldBlock = blocks[targetIndex]! as unknown as Record<string, unknown>;
-      const oldFullText = extractBlockText(oldBlock);
-      const updatedLineText = (
-        originalText &&
-        originalText.trim() &&
-        oldFullText.includes(originalText.trim()) &&
-        oldFullText.trim() !== originalText.trim()
-          ? oldFullText.replace(originalText.trim(), newText)
-          : newText
-      ).trim();
-
-      const safeType =
-        oldBlock.type === "heading" || oldBlock.type === "codeBlock"
-          ? (oldBlock.type as string)
-          : "paragraph";
-
-      blocks[targetIndex] = {
-        type: safeType,
-        ...(oldBlock.attrs && typeof oldBlock.attrs === "object"
-          ? { attrs: oldBlock.attrs as Record<string, unknown> }
-          : {}),
-        ...(updatedLineText
-          ? { content: [{ type: "text", text: updatedLineText }] }
-          : {}),
-      };
 
       const nextDoc = {
         ...targetChapter.doc,
-        content: blocks,
+        content: blocks as unknown as typeof targetChapter.doc.content,
       };
 
       await adapter.saveDocument({
@@ -634,13 +864,69 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
         rev: targetChapter.rev,
       });
 
+      set((state) => {
+        const { nextMap, nextRev } = state.project
+          ? recordChapterRevision(
+              state.project.id,
+              state.revisionsByChapter,
+              { id: targetChapter.id, title: targetChapter.title, doc: nextDoc, rev: targetChapter.rev },
+              "AI Edit",
+            )
+          : { nextMap: state.revisionsByChapter, nextRev: targetChapter.rev + 1 };
+        return {
+          activeChapterId: targetChapter.id,
+          highlightedLine: matchedBlockIndex + 1,
+          highlightedText: replacement,
+          highlightSeq: state.highlightSeq + 1,
+          docExternalRev: state.docExternalRev + 1,
+          revisionsByChapter: nextMap,
+          chapters: state.chapters.map((c) =>
+            c.id === targetChapter.id ? { ...c, doc: nextDoc, rev: nextRev } : c,
+          ),
+        };
+      });
+      return true;
+    },
+
+    restoreRevision: async (chapterId, revisionId) => {
+      const { adapter, project, chapters, revisionsByChapter } = get();
+      if (!adapter || !project) return false;
+      const targetChapter = chapters.find((c) => c.id === chapterId);
+      if (!targetChapter) return false;
+      const revList = revisionsByChapter[chapterId] ?? [];
+      const targetRev = revList.find((r) => r.id === revisionId);
+      if (!targetRev) return false;
+
+      const restoredDoc = JSON.parse(JSON.stringify(targetRev.doc)) as Chapter["doc"];
+      const { nextMap, nextRev } = recordChapterRevision(
+        project.id,
+        revisionsByChapter,
+        {
+          id: targetChapter.id,
+          title: targetChapter.title,
+          doc: restoredDoc,
+          rev: targetChapter.rev,
+        },
+        `Restored rev #${targetRev.rev}`,
+      );
+
+      await adapter.saveDocument({
+        id: targetChapter.id,
+        projectId: project.id,
+        bookId: targetChapter.bookId,
+        title: targetChapter.title,
+        doc: restoredDoc,
+        rev: nextRev,
+      });
+
       set((state) => ({
         activeChapterId: targetChapter.id,
-        highlightedLine: targetIndex + 1,
-        highlightSeq: state.highlightSeq + 1,
+        highlightedLine: null,
+        highlightedText: null,
         docExternalRev: state.docExternalRev + 1,
+        revisionsByChapter: nextMap,
         chapters: state.chapters.map((c) =>
-          c.id === targetChapter.id ? { ...c, doc: nextDoc, rev: c.rev + 1 } : c,
+          c.id === targetChapter.id ? { ...c, doc: restoredDoc, rev: nextRev } : c,
         ),
       }));
       return true;

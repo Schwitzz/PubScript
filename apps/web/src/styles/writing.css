@@ -210,17 +210,17 @@
   margin-bottom: 0.35em;
 }
 
-/* Line numbers in the editor left gutter */
+/* Line numbers in the editor left gutter (skips blank paragraphs) */
 .ps-editor-linenumbers .ProseMirror {
   counter-reset: ps-line;
   padding-left: 44px;
   position: relative;
 }
-.ps-editor-linenumbers .ProseMirror > * {
+.ps-editor-linenumbers .ProseMirror > *:not(:has(> br.ProseMirror-trailingBreak:only-child)) {
   counter-increment: ps-line;
   position: relative;
 }
-.ps-editor-linenumbers .ProseMirror > *::before {
+.ps-editor-linenumbers .ProseMirror > *:not(:has(> br.ProseMirror-trailingBreak:only-child))::before {
   content: counter(ps-line);
   position: absolute;
   left: -44px;
@@ -236,14 +236,18 @@
   pointer-events: none;
 }
 
-/* Focus mode: dim non-active blocks while keeping the active block at full opacity */
-.ps-editor-focus .ProseMirror > * {
-  opacity: 0.22;
-  transition: opacity 0.15s ease;
+/* Inline text-anchored AI suggestion highlight (CSS Custom Highlight API) */
+::highlight(ps-ai-target) {
+  background-color: #f5c542;
+  color: #14161c;
+  text-decoration: underline solid #d97706 2px;
 }
-.ps-editor-focus .ProseMirror > .ps-focus-active {
-  opacity: 1;
-  transition: opacity 0.08s ease;
+
+/* Focus mode: keep the writing pane at full brightness and dim surrounding UI chrome */
+.ps-editor-focus .ps-editor-writing,
+.ps-editor-focus .ProseMirror,
+.ps-editor-focus .ProseMirror > * {
+  opacity: 1 !important;
 }
 
 /* AI suggestion line highlight on the writing canvas */

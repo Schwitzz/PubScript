@@ -1,16 +1,18 @@
 /**
  * ContextRail — the right-hand rail on the writing surface.
  *
- * Shows three things about the current chapter:
+ * Shows four things about the current chapter:
  *   - characters mentioned in this chapter (auto-derived from `@` mentions),
  *   - pinned notes (the author's quick-reference stack),
- *   - notes linked to this chapter (`linkedTo`).
- *
- * Each item opens its entity sheet when clicked.
+ *   - notes linked to this chapter (`linkedTo`),
+ *   - autosave revision history with one-click Restore rev #X when autosave is on.
  */
 import React from "react";
 import type { Chapter, Entity } from "@pubscript/core";
 import { collectMentionsInDoc } from "@pubscript/core";
+import { toast } from "@pubscript/ui";
+import { useProjectStore } from "../../store/project-store.js";
+import { useSettings } from "../../store/settings.js";
 
 interface ContextRailProps {
   chapter: Chapter | null;
@@ -30,7 +32,23 @@ function label(e: Entity): string {
   return e.name;
 }
 
+function formatRevTime(iso: string): string {
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
 export function ContextRail({ chapter, entities, onOpenEntity }: ContextRailProps) {
+  const autoSave = useSettings((s) => s.autoSave);
+  const revisionsByChapter = useProjectStore((s) => s.revisionsByChapter);
+  const restoreRevision = useProjectStore((s) => s.restoreRevision);
+
+  const chapterRevisions = chapter ? (revisionsByChapter[chapter.id] ?? []) : [];
+
   const mentionedIds = chapter ? collectMentionsInDoc(chapter.doc) : new Set<string>();
 
   // Characters mentioned in this chapter, in mention order, deduped.
@@ -57,6 +75,14 @@ export function ContextRail({ chapter, entities, onOpenEntity }: ContextRailProp
     () => entities.filter((e) => "body" in e && e.linkedTo === chapter?.id),
     [entities, chapter?.id],
   );
+
+  const handleRestore = async (revId: string, revNum: number) => {
+    if (!chapter) return;
+    const ok = await restoreRevision(chapter.id, revId);
+    if (ok) {
+      toast.success(`Restored autosave rev #${revNum}`);
+    }
+  };
 
   const Section = ({
     title,
@@ -95,6 +121,42 @@ export function ContextRail({ chapter, entities, onOpenEntity }: ContextRailProp
       <Section title="In this chapter" items={mentionedChars} />
       <Section title="Pinned" items={pinnedNotes} />
       <Section title="Linked notes" items={relatedNotes} />
+      {autoSave && chapter && (
+        <section className="ps-context-section">
+          <h3 className="ps-context-section-title">
+            Autosave Revisions
+            <span className="ps-context-count">{chapterRevisions.length}</span>
+          </h3>
+          {chapterRevisions.length === 0 ? (
+            <p className="ps-context-empty">—</p>
+          ) : (
+            <div className="ps-sidebar-revisions-list">
+              {chapterRevisions.slice(0, 10).map((rev, idx) => (
+                <div key={rev.id} className="ps-sidebar-rev-item">
+                  <div className="ps-sidebar-rev-info">
+                    <span className="ps-sidebar-rev-num">rev #{rev.rev}</span>
+                    <span className="ps-sidebar-rev-meta">
+                      {rev.wordCount}w · {formatRevTime(rev.savedAt)}
+                    </span>
+                  </div>
+                  {idx === 0 ? (
+                    <span className="ps-sidebar-rev-current">Current</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ps-sidebar-rev-restore"
+                      title={`Restore ${chapter.title} to autosave rev #${rev.rev}`}
+                      onClick={() => void handleRestore(rev.id, rev.rev)}
+                    >
+                      ↺ Restore rev #{rev.rev}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </aside>
   );
 }

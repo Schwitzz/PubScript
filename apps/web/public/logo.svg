@@ -1,9 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="PubScript">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 112 512 288" width="512" height="288" role="img" aria-label="PubScript">
   <defs>
-    <radialGradient id="ps-bg" cx="48%" cy="40%" r="78%">
-      <stop offset="0" stop-color="#2b313d"/>
-      <stop offset="1" stop-color="#15181f"/>
-    </radialGradient>
     <linearGradient id="ps-gold" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#f9edc4"/>
       <stop offset="0.27" stop-color="#e8c76a"/>
@@ -17,11 +13,9 @@
       <stop offset="1" stop-color="#e8dcbd"/>
     </radialGradient>
     <filter id="ps-shadow" x="-35%" y="-35%" width="170%" height="170%">
-      <feDropShadow dx="0" dy="7" stdDeviation="11" flood-color="#000000" flood-opacity="0.45"/>
+      <feDropShadow dx="0" dy="6" stdDeviation="9" flood-color="#000000" flood-opacity="0.35"/>
     </filter>
   </defs>
-
-  <rect width="512" height="512" rx="104" fill="url(#ps-bg)"/>
 
   <g filter="url(#ps-shadow)">
     <!-- P tile -->

@@ -80,6 +80,7 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
   const autosave = useProjectStore((s) => s.autosave);
   const entities = useProjectStore((s) => s.entities);
   const highlightedLine = useProjectStore((s) => s.highlightedLine);
+  const highlightedText = useProjectStore((s) => s.highlightedText);
   const highlightSeq = useProjectStore((s) => s.highlightSeq);
   const docExternalRev = useProjectStore((s) => s.docExternalRev);
 
@@ -95,6 +96,7 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
   const [showContextRail, setShowContextRail] = useState(true);
   const [renamingChapter, setRenamingChapter] = useState(false);
   const [chapterTitleDraft, setChapterTitleDraft] = useState("");
+  const [resolvedDomChildIdx, setResolvedDomChildIdx] = useState<number | null>(null);
   const [, setToolbarTick] = useState(0);
 
   const editorDomRef = useRef<HTMLDivElement | null>(null);
@@ -142,82 +144,114 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
     }
   }, [editor, chapter?.id, docExternalRev]);
 
-  // Scroll the highlighted 1-based line block into view when an AI suggestion targets it.
-  // Visual highlighting uses CSS `:nth-child(N)` via `data-highlight-line` on `.ps-editor`
-  // so ProseMirror's internal DOMObserver never strips the highlight class.
+  // Highlight the target text span (via CSS Custom Highlight API) and resolve the
+  // exact 1-based non-empty DOM child block in .ProseMirror so blank lines never
+  // shift or misalign suggestion highlights.
   useEffect(() => {
-    const editorDom = editorDomRef.current;
-    if (!editorDom || highlightedLine == null || highlightedLine < 1) return undefined;
-    const pmRoot = editorDom.querySelector(".ProseMirror");
-    if (!pmRoot) return undefined;
-
-    const children = Array.from(pmRoot.children) as HTMLElement[];
-    const targetEl = children[highlightedLine - 1];
-    if (targetEl && typeof targetEl.scrollIntoView === "function") {
-      targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
-    return undefined;
-  }, [editor, highlightedLine, highlightSeq, docExternalRev, chapter?.id]);
-
-  // Focus mode: dim every top-level block in .ProseMirror except the one
-  // containing the active cursor selection.
-  useEffect(() => {
-    if (!editor) return;
-    const editorDom = editorDomRef.current;
-    if (!editorDom) return;
-
-    const clearFocusClasses = () => {
-      const pmRoot = editorDom.querySelector(".ProseMirror");
-      if (!pmRoot) return;
-      Array.from(pmRoot.children).forEach((child) => {
-        child.classList.remove("ps-focus-active");
-      });
-    };
-
-    if (!focusMode) {
-      clearFocusClasses();
-      return undefined;
-    }
-
-    const applyFocus = () => {
-      const pmRoot = editorDom.querySelector(".ProseMirror");
-      if (!pmRoot) return;
-      let activeEl: HTMLElement | null = null;
+    const clearCustomHighlight = () => {
       try {
-        const pos = editor.state.selection.$from.pos;
-        const domInfo = editor.view.domAtPos(pos);
-        let node: Node | null = domInfo.node;
-        if (node && node.nodeType === Node.TEXT_NODE) {
-          node = node.parentElement;
-        }
-        while (node && node instanceof HTMLElement && node !== pmRoot) {
-          if (node.parentElement === pmRoot) {
-            activeEl = node;
-            break;
-          }
-          node = node.parentElement;
-        }
+        const cssAny = globalThis.CSS as unknown as {
+          highlights?: { delete: (name: string) => void };
+        };
+        cssAny?.highlights?.delete("ps-ai-target");
       } catch {
         /* ignore */
       }
-      const children = Array.from(pmRoot.children) as HTMLElement[];
-      if (!activeEl && children.length > 0) {
-        activeEl = children[0]!;
-      }
-      children.forEach((child) => {
-        child.classList.toggle("ps-focus-active", child === activeEl);
-      });
     };
 
-    editor.on("selectionUpdate", applyFocus);
-    editor.on("update", applyFocus);
-    applyFocus();
-    return () => {
-      editor.off("selectionUpdate", applyFocus);
-      editor.off("update", applyFocus);
-      clearFocusClasses();
-    };
-  }, [editor, focusMode]);
+    clearCustomHighlight();
+    const editorDom = editorDomRef.current;
+    if (!editorDom) {
+      setResolvedDomChildIdx(null);
+      return undefined;
+    }
+    const pmRoot = editorDom.querySelector(".ProseMirror");
+    if (!pmRoot) {
+      setResolvedDomChildIdx(null);
+      return undefined;
+    }
+
+    const children = Array.from(pmRoot.children) as HTMLElement[];
+    const normQuotes = (s: string) =>
+      s.replace(/[\u201C\u201D]/g, '"').replace(/[\u2018\u2019]/g, "'");
+
+    const needle = (highlightedText ?? "").trim().replace(/^["“]|["”]$/g, "").trim();
+
+    if (needle) {
+      const normNeedle = normQuotes(needle).toLowerCase();
+      for (let i = 0; i < children.length; i++) {
+        const childEl = children[i]!;
+        const textNodes: { node: Text; start: number; end: number }[] = [];
+        let full = "";
+        const walker = document.createTreeWalker(childEl, NodeFilter.SHOW_TEXT);
+        let cur = walker.nextNode();
+        while (cur) {
+          const t = cur as Text;
+          const len = t.nodeValue?.length ?? 0;
+          if (len > 0) {
+            textNodes.push({ node: t, start: full.length, end: full.length + len });
+            full += t.nodeValue;
+          }
+          cur = walker.nextNode();
+        }
+        if (!full.trim()) continue;
+
+        const matchIdx = normQuotes(full).toLowerCase().indexOf(normNeedle);
+        if (matchIdx !== -1) {
+          const matchEnd = matchIdx + normNeedle.length;
+          setResolvedDomChildIdx(i + 1);
+          if (typeof childEl.scrollIntoView === "function") {
+            childEl.scrollIntoView({ behavior: "smooth", block: "center" });
+          }
+
+          // Highlight the exact inline phrase/clause/sentence via CSS.highlights
+          try {
+            const startEntry = textNodes.find((n) => matchIdx >= n.start && matchIdx < n.end);
+            const endEntry = textNodes.find((n) => matchEnd > n.start && matchEnd <= n.end);
+            if (startEntry && endEntry && typeof Range !== "undefined") {
+              const range = document.createRange();
+              range.setStart(startEntry.node, matchIdx - startEntry.start);
+              range.setEnd(endEntry.node, matchEnd - endEntry.start);
+              const HighlightCtor = (globalThis as unknown as {
+                Highlight?: new (...ranges: Range[]) => unknown;
+              }).Highlight;
+              const cssAny = globalThis.CSS as unknown as {
+                highlights?: { set: (name: string, h: unknown) => void };
+              };
+              if (HighlightCtor && cssAny?.highlights) {
+                cssAny.highlights.set("ps-ai-target", new HighlightCtor(range));
+              }
+            }
+          } catch {
+            /* ignore if CSS Custom Highlight API is unavailable */
+          }
+          return clearCustomHighlight;
+        }
+      }
+    }
+
+    if (highlightedLine != null && highlightedLine >= 1) {
+      // Map highlightedLine to the Nth non-empty block so blank lines are skipped
+      const nonEmptyDomIndices: number[] = [];
+      children.forEach((el, idx) => {
+        if ((el.textContent ?? "").trim().length > 0) {
+          nonEmptyDomIndices.push(idx + 1);
+        }
+      });
+      const domIdx =
+        nonEmptyDomIndices[highlightedLine - 1] ??
+        (highlightedLine <= children.length ? highlightedLine : null);
+      setResolvedDomChildIdx(domIdx);
+      const targetEl = domIdx ? children[domIdx - 1] : null;
+      if (targetEl && typeof targetEl.scrollIntoView === "function") {
+        targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      return clearCustomHighlight;
+    }
+
+    setResolvedDomChildIdx(null);
+    return clearCustomHighlight;
+  }, [editor, highlightedText, highlightedLine, highlightSeq, docExternalRev, chapter?.id]);
 
   // Keyboard shortcut: F2 toggles focus mode.
   useEffect(() => {
@@ -854,20 +888,20 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
       {/* Main Editor Body + Context Rail */}
       <div className="ps-writing-body">
         <div
-          className={`ps-editor-scroll${focusMode ? " ps-editor-focus" : ""}${showLineNumbers || highlightedLine != null ? " ps-editor-linenumbers" : ""}${firstLineIndent ? " ps-editor-indent" : ""}`}
+          className={`ps-editor-scroll${focusMode ? " ps-editor-focus" : ""}${showLineNumbers ? " ps-editor-linenumbers" : ""}${firstLineIndent ? " ps-editor-indent" : ""}`}
         >
           <div className="ps-editor-writing">
-            {highlightedLine != null && highlightedLine >= 1 && (
+            {resolvedDomChildIdx != null && resolvedDomChildIdx >= 1 && (
               <style>{`
-                .ps-editor[data-highlight-line="${highlightedLine}"] .ProseMirror > *:nth-child(${highlightedLine}) {
-                  background: color-mix(in srgb, var(--ps-accent) 24%, transparent) !important;
+                .ps-editor[data-highlight-line="${resolvedDomChildIdx}"] .ProseMirror > *:nth-child(${resolvedDomChildIdx}) {
+                  background: color-mix(in srgb, var(--ps-accent) 18%, transparent) !important;
                   outline: 2px solid var(--ps-accent) !important;
                   outline-offset: 4px !important;
                   border-radius: 6px !important;
-                  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ps-accent) 14%, transparent) !important;
+                  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ps-accent) 12%, transparent) !important;
                   transition: background 0.18s ease, outline 0.18s ease;
                 }
-                .ps-editor-linenumbers .ps-editor[data-highlight-line="${highlightedLine}"] .ProseMirror > *:nth-child(${highlightedLine})::before {
+                .ps-editor-linenumbers .ps-editor[data-highlight-line="${resolvedDomChildIdx}"] .ProseMirror > *:nth-child(${resolvedDomChildIdx})::before {
                   color: var(--ps-accent) !important;
                   font-weight: 800 !important;
                   opacity: 1 !important;
@@ -877,7 +911,7 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
             <div
               className="ps-editor"
               ref={editorDomRef}
-              data-highlight-line={highlightedLine ?? undefined}
+              data-highlight-line={resolvedDomChildIdx ?? undefined}
             >
               <EditorContent editor={editor} />
               <MentionPopover
