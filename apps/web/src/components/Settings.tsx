@@ -20,7 +20,7 @@ import {
 } from "@pubscript/ui";
 import type { ProviderKind, ThinkingEffort } from "@pubscript/ai";
 
-type SettingsTab = "appearance" | "writing" | "ai" | "server";
+type SettingsTab = "appearance" | "writing" | "providers" | "agents" | "server";
 
 const ACCENT_PRESETS = [
   "#7c8bf5",
@@ -290,14 +290,36 @@ export function Settings() {
 
   return (
     <section className="ps-content ps-page-container" aria-label="Settings">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, flexWrap: "wrap", gap: 10 }}>
-        <h2 style={{ margin: 0 }}>Settings</h2>
-        <div className="ps-tabs" role="tablist" aria-label="Settings Categories" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+      <div
+        style={{
+          position: "sticky",
+          top: 0,
+          zIndex: 20,
+          background: "var(--ps-bg)",
+          paddingBottom: 12,
+          marginBottom: 20,
+          borderBottom: "1px solid var(--ps-border)",
+        }}
+      >
+        <h2 style={{ margin: "0 0 12px 0" }}>Settings</h2>
+        <div
+          role="tablist"
+          aria-label="Settings Categories"
+          style={{
+            display: "flex",
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            flexWrap: "wrap",
+            width: "100%",
+          }}
+        >
           {(
             [
               { id: "appearance", label: "🎨 Appearance & Themes" },
               { id: "writing", label: "📁 Projects & Writing" },
-              { id: "ai", label: "✨ AI Providers & Agents" },
+              { id: "providers", label: "🔌 AI Providers" },
+              { id: "agents", label: "🤖 AI Agents" },
               { id: "server", label: "🖧 Server & System" },
             ] as const
           ).map((tab) => {
@@ -310,18 +332,22 @@ export function Settings() {
                 aria-selected={isActive}
                 onClick={() => setActiveTab(tab.id)}
                 style={{
-                  padding: "7px 14px",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "8px 16px",
                   borderRadius: 8,
                   border: isActive
                     ? "1.5px solid var(--ps-accent)"
                     : "1px solid var(--ps-border)",
                   background: isActive
-                    ? "color-mix(in srgb, var(--ps-accent) 16%, var(--ps-surface-2))"
+                    ? "color-mix(in srgb, var(--ps-accent) 18%, var(--ps-surface-2))"
                     : "var(--ps-surface)",
                   color: "var(--ps-text)",
                   fontWeight: isActive ? 600 : 500,
-                  fontSize: 13,
+                  fontSize: 13.5,
                   cursor: "pointer",
+                  whiteSpace: "nowrap",
                 }}
               >
                 {tab.label}
@@ -734,291 +760,292 @@ export function Settings() {
         </div>
       )}
 
-      {/* TAB 3: AI PROVIDERS & AGENTS */}
-      {activeTab === "ai" && (
-        <>
-          <div className="ps-settings-group">
-            <h3>AI Providers &amp; Connection</h3>
-            <p className="ps-settings-desc" style={{ marginBottom: 12 }}>
-              Configure local AI servers (Ollama, llama.cpp, LM Studio) or cloud endpoints (OpenAI, Anthropic, Google Gemini, OpenRouter).
-            </p>
+      {/* TAB 3: AI PROVIDERS */}
+      {activeTab === "providers" && (
+        <div className="ps-settings-group">
+          <h3>AI Providers &amp; Connection</h3>
+          <p className="ps-settings-desc" style={{ marginBottom: 12 }}>
+            Configure local AI servers (Ollama, llama.cpp, LM Studio) or cloud endpoints (OpenAI, Anthropic, Google Gemini, OpenRouter).
+          </p>
 
-            <div className="ps-ai-settings-card">
-              <div className="ps-ai-settings-card-head">
-                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                  <Select
-                    value={currentProvider.id}
-                    onChange={(e) => {
-                      const id = e.target.value;
-                      setSelectedProviderId(id);
-                      const found = s.aiProviders.find((p) => p.id === id);
-                      if (found) {
-                        set({
-                          activeProviderId: id,
-                          activeModel: found.defaultModel || found.models[0] || "",
-                        });
-                      }
-                    }}
-                    options={s.aiProviders.map((p) => ({
-                      value: p.id,
-                      label: `${p.name} (${p.kind})`,
-                    }))}
-                  />
-                  {s.activeProviderId === currentProvider.id ? (
-                    <Badge variant="success">Active Provider</Badge>
-                  ) : (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() =>
-                        set({
-                          activeProviderId: currentProvider.id,
-                          activeModel: currentProvider.defaultModel || currentProvider.models[0] || "",
-                        })
-                      }
-                    >
-                      Set Active
-                    </Button>
-                  )}
-                </div>
-                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => void handleProbeModels()}
-                    disabled={probing}
-                  >
-                    {probing ? "Detecting…" : "↻ Load / Detect Models"}
-                  </Button>
-                  <Button variant="secondary" size="sm" onClick={handleAddProvider}>
-                    + Add Provider
-                  </Button>
-                  {s.aiProviders.length > 1 && (
-                    <Button
-                      variant="danger"
-                      size="sm"
-                      onClick={() => {
-                        deleteProvider(currentProvider.id);
-                        toast.info("Provider removed");
-                      }}
-                    >
-                      Delete
-                    </Button>
-                  )}
-                </div>
-              </div>
-
-              <div className="ps-ai-settings-grid">
-                <Input
-                  label="Provider Name"
-                  value={currentProvider.name}
-                  onChange={(e) => updateProvider(currentProvider.id, { name: e.target.value })}
-                />
+          <div className="ps-ai-settings-card">
+            <div className="ps-ai-settings-card-head">
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 <Select
-                  label="Provider API Type"
-                  value={currentProvider.kind}
-                  onChange={(e) =>
-                    updateProvider(currentProvider.id, { kind: e.target.value as ProviderKind })
-                  }
-                  options={[
-                    { value: "openai-compatible", label: "OpenAI-Compatible (Ollama / llama.cpp / LM Studio / OpenAI)" },
-                    { value: "anthropic", label: "Anthropic (Claude)" },
-                    { value: "google", label: "Google (Gemini)" },
-                    { value: "openrouter", label: "OpenRouter" },
-                  ]}
-                />
-                <Input
-                  label="Base URL / Endpoint"
-                  value={currentProvider.baseUrl}
-                  placeholder="http://localhost:11434/v1"
-                  onChange={(e) => updateProvider(currentProvider.id, { baseUrl: e.target.value })}
-                />
-                <Input
-                  label="API Key (leave blank for local Ollama / llama.cpp)"
-                  type="password"
-                  value={currentProvider.apiKey}
-                  placeholder="sk-..."
-                  onChange={(e) => updateProvider(currentProvider.id, { apiKey: e.target.value })}
-                />
-                <Select
-                  label="Default Model"
-                  value={currentProvider.defaultModel}
+                  value={currentProvider.id}
                   onChange={(e) => {
-                    const model = e.target.value;
-                    updateProvider(currentProvider.id, { defaultModel: model });
-                    if (s.activeProviderId === currentProvider.id) {
-                      set({ activeModel: model });
-                    }
-                  }}
-                  options={currentProvider.models.map((m) => ({ value: m, label: m }))}
-                />
-                <Input
-                  label="Custom Model ID (comma-separated list)"
-                  value={currentProvider.models.join(", ")}
-                  onChange={(e) => {
-                    const list = e.target.value
-                      .split(",")
-                      .map((x) => x.trim())
-                      .filter(Boolean);
-                    if (list.length > 0) {
-                      updateProvider(currentProvider.id, {
-                        models: list,
-                        defaultModel: list.includes(currentProvider.defaultModel)
-                          ? currentProvider.defaultModel
-                          : list[0]!,
+                    const id = e.target.value;
+                    setSelectedProviderId(id);
+                    const found = s.aiProviders.find((p) => p.id === id);
+                    if (found) {
+                      set({
+                        activeProviderId: id,
+                        activeModel: found.defaultModel || found.models[0] || "",
                       });
                     }
                   }}
+                  options={s.aiProviders.map((p) => ({
+                    value: p.id,
+                    label: `${p.name} (${p.kind})`,
+                  }))}
                 />
-              </div>
-            </div>
-          </div>
-
-          <div className="ps-settings-group">
-            <h3>AI Agents &amp; Role Prompts</h3>
-            <p className="ps-settings-desc" style={{ marginBottom: 12 }}>
-              Customize temperature, context window (ctx), max output tokens, reasoning effort, and system prompts for each AI co-writing agent.
-            </p>
-
-            <div className="ps-ai-settings-card">
-              <div className="ps-ai-settings-card-head">
-                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                  <Select
-                    value={currentAgent.id}
-                    onChange={(e) => {
-                      const id = e.target.value;
-                      setSelectedAgentId(id);
-                      set({ activeAgentId: id });
-                    }}
-                    options={s.aiAgents.map((a) => ({
-                      value: a.id,
-                      label: `${a.name} (${a.role})`,
-                    }))}
-                  />
-                  <Badge variant="accent">{`Temp: ${currentAgent.temperature}`}</Badge>
-                  <Badge variant="neutral">{`Ctx: ${currentAgent.contextWindow.toLocaleString()} tok`}</Badge>
-                </div>
-                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  {DEFAULT_AI_AGENTS.some((a) => a.id === currentAgent.id) && (
-                    <Button variant="secondary" size="sm" onClick={handleResetAgentPrompt}>
-                      Reset Defaults
-                    </Button>
-                  )}
-                  <Button variant="secondary" size="sm" onClick={handleAddAgent}>
-                    + New Agent
-                  </Button>
-                  {!DEFAULT_AI_AGENTS.some((a) => a.id === currentAgent.id) && (
-                    <Button
-                      variant="danger"
-                      size="sm"
-                      onClick={() => {
-                        deleteAgent(currentAgent.id);
-                        toast.info("Agent deleted");
-                      }}
-                    >
-                      Delete Agent
-                    </Button>
-                  )}
-                </div>
-              </div>
-
-              <div className="ps-ai-settings-grid">
-                <Input
-                  label="Agent Name"
-                  value={currentAgent.name}
-                  onChange={(e) => updateAgent(currentAgent.id, { name: e.target.value })}
-                />
-                <div className="ps-field">
-                  <label className="ps-field-label">
-                    Temperature ({currentAgent.temperature.toFixed(2)})
-                  </label>
-                  <input
-                    type="range"
-                    min="0"
-                    max="2"
-                    step="0.05"
-                    value={currentAgent.temperature}
-                    onChange={(e) =>
-                      updateAgent(currentAgent.id, { temperature: Number(e.target.value) })
-                    }
-                  />
-                  <span className="ps-field-hint">
-                    Lower (0.2) = precise editing · Higher (0.8+) = creative brainstorming
-                  </span>
-                </div>
-                <Select
-                  label="Context Window (ctx tokens)"
-                  value={String(currentAgent.contextWindow)}
-                  onChange={(e) =>
-                    updateAgent(currentAgent.id, { contextWindow: Number(e.target.value) })
-                  }
-                  options={[
-                    { value: "4096", label: "4,096 tokens (4K)" },
-                    { value: "8192", label: "8,192 tokens (8K)" },
-                    { value: "16384", label: "16,384 tokens (16K)" },
-                    { value: "32768", label: "32,768 tokens (32K)" },
-                    { value: "65536", label: "65,536 tokens (64K)" },
-                    { value: "131072", label: "131,072 tokens (128K)" },
-                  ]}
-                />
-                <Select
-                  label="Max Output Tokens"
-                  value={String(currentAgent.maxTokens)}
-                  onChange={(e) =>
-                    updateAgent(currentAgent.id, { maxTokens: Number(e.target.value) })
-                  }
-                  options={[
-                    { value: "512", label: "512 tokens" },
-                    { value: "1024", label: "1,024 tokens" },
-                    { value: "2048", label: "2,048 tokens" },
-                    { value: "4096", label: "4,096 tokens" },
-                    { value: "8192", label: "8,192 tokens" },
-                  ]}
-                />
-                <div className="ps-field">
-                  <label className="ps-field-label">Extended Thinking / Reasoning</label>
-                  <label style={{ display: "flex", alignItems: "center", gap: 8, paddingTop: 6 }}>
-                    <input
-                      type="checkbox"
-                      checked={currentAgent.thinkingEnabled}
-                      onChange={(e) =>
-                        updateAgent(currentAgent.id, { thinkingEnabled: e.target.checked })
-                      }
-                    />
-                    <span>Enable reasoning tokens for supported models</span>
-                  </label>
-                </div>
-                {currentAgent.thinkingEnabled && (
-                  <Select
-                    label="Reasoning Effort"
-                    value={currentAgent.thinkingEffort}
-                    onChange={(e) =>
-                      updateAgent(currentAgent.id, {
-                        thinkingEffort: e.target.value as ThinkingEffort,
+                {s.activeProviderId === currentProvider.id ? (
+                  <Badge variant="success">Active Provider</Badge>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      set({
+                        activeProviderId: currentProvider.id,
+                        activeModel: currentProvider.defaultModel || currentProvider.models[0] || "",
                       })
                     }
-                    options={[
-                      { value: "low", label: "Low" },
-                      { value: "medium", label: "Medium" },
-                      { value: "high", label: "High" },
-                    ]}
-                  />
+                  >
+                    Set Active
+                  </Button>
                 )}
               </div>
-
-              <div className="ps-field" style={{ marginTop: 12, marginBottom: 0 }}>
-                <label className="ps-field-label">System Prompt &amp; Instructions</label>
-                <textarea
-                  className="ps-input"
-                  rows={5}
-                  value={currentAgent.systemPrompt}
-                  onChange={(e) => updateAgent(currentAgent.id, { systemPrompt: e.target.value })}
-                  placeholder="System instructions for this agent role…"
-                />
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void handleProbeModels()}
+                  disabled={probing}
+                >
+                  {probing ? "Detecting…" : "↻ Load / Detect Models"}
+                </Button>
+                <Button variant="secondary" size="sm" onClick={handleAddProvider}>
+                  + Add Provider
+                </Button>
+                {s.aiProviders.length > 1 && (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => {
+                      deleteProvider(currentProvider.id);
+                      toast.info("Provider removed");
+                    }}
+                  >
+                    Delete
+                  </Button>
+                )}
               </div>
             </div>
+
+            <div className="ps-ai-settings-grid">
+              <Input
+                label="Provider Name"
+                value={currentProvider.name}
+                onChange={(e) => updateProvider(currentProvider.id, { name: e.target.value })}
+              />
+              <Select
+                label="Provider API Type"
+                value={currentProvider.kind}
+                onChange={(e) =>
+                  updateProvider(currentProvider.id, { kind: e.target.value as ProviderKind })
+                }
+                options={[
+                  { value: "openai-compatible", label: "OpenAI-Compatible (Ollama / llama.cpp / LM Studio / OpenAI)" },
+                  { value: "anthropic", label: "Anthropic (Claude)" },
+                  { value: "google", label: "Google (Gemini)" },
+                  { value: "openrouter", label: "OpenRouter" },
+                ]}
+              />
+              <Input
+                label="Base URL / Endpoint"
+                value={currentProvider.baseUrl}
+                placeholder="http://localhost:11434/v1"
+                onChange={(e) => updateProvider(currentProvider.id, { baseUrl: e.target.value })}
+              />
+              <Input
+                label="API Key (leave blank for local Ollama / llama.cpp)"
+                type="password"
+                value={currentProvider.apiKey}
+                placeholder="sk-..."
+                onChange={(e) => updateProvider(currentProvider.id, { apiKey: e.target.value })}
+              />
+              <Select
+                label="Default Model"
+                value={currentProvider.defaultModel}
+                onChange={(e) => {
+                  const model = e.target.value;
+                  updateProvider(currentProvider.id, { defaultModel: model });
+                  if (s.activeProviderId === currentProvider.id) {
+                    set({ activeModel: model });
+                  }
+                }}
+                options={currentProvider.models.map((m) => ({ value: m, label: m }))}
+              />
+              <Input
+                label="Custom Model ID (comma-separated list)"
+                value={currentProvider.models.join(", ")}
+                onChange={(e) => {
+                  const list = e.target.value
+                    .split(",")
+                    .map((x) => x.trim())
+                    .filter(Boolean);
+                  if (list.length > 0) {
+                    updateProvider(currentProvider.id, {
+                      models: list,
+                      defaultModel: list.includes(currentProvider.defaultModel)
+                        ? currentProvider.defaultModel
+                        : list[0]!,
+                    });
+                  }
+                }}
+              />
+            </div>
           </div>
-        </>
+        </div>
+      )}
+
+      {/* TAB 4: AI AGENTS */}
+      {activeTab === "agents" && (
+        <div className="ps-settings-group">
+          <h3>AI Agents &amp; Role Prompts</h3>
+          <p className="ps-settings-desc" style={{ marginBottom: 12 }}>
+            Customize temperature, context window (ctx), max output tokens, reasoning effort, and system prompts for each AI co-writing agent.
+          </p>
+
+          <div className="ps-ai-settings-card">
+            <div className="ps-ai-settings-card-head">
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <Select
+                  value={currentAgent.id}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setSelectedAgentId(id);
+                    set({ activeAgentId: id });
+                  }}
+                  options={s.aiAgents.map((a) => ({
+                    value: a.id,
+                    label: `${a.name} (${a.role})`,
+                  }))}
+                />
+                <Badge variant="accent">{`Temp: ${currentAgent.temperature}`}</Badge>
+                <Badge variant="neutral">{`Ctx: ${currentAgent.contextWindow.toLocaleString()} tok`}</Badge>
+              </div>
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                {DEFAULT_AI_AGENTS.some((a) => a.id === currentAgent.id) && (
+                  <Button variant="secondary" size="sm" onClick={handleResetAgentPrompt}>
+                    Reset Defaults
+                  </Button>
+                )}
+                <Button variant="secondary" size="sm" onClick={handleAddAgent}>
+                  + New Agent
+                </Button>
+                {!DEFAULT_AI_AGENTS.some((a) => a.id === currentAgent.id) && (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => {
+                      deleteAgent(currentAgent.id);
+                      toast.info("Agent deleted");
+                    }}
+                  >
+                    Delete Agent
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            <div className="ps-ai-settings-grid">
+              <Input
+                label="Agent Name"
+                value={currentAgent.name}
+                onChange={(e) => updateAgent(currentAgent.id, { name: e.target.value })}
+              />
+              <div className="ps-field">
+                <label className="ps-field-label">
+                  Temperature ({currentAgent.temperature.toFixed(2)})
+                </label>
+                <input
+                  type="range"
+                  min="0"
+                  max="2"
+                  step="0.05"
+                  value={currentAgent.temperature}
+                  onChange={(e) =>
+                    updateAgent(currentAgent.id, { temperature: Number(e.target.value) })
+                  }
+                />
+                <span className="ps-field-hint">
+                  Lower (0.2) = precise editing · Higher (0.8+) = creative brainstorming
+                </span>
+              </div>
+              <Select
+                label="Context Window (ctx tokens)"
+                value={String(currentAgent.contextWindow)}
+                onChange={(e) =>
+                  updateAgent(currentAgent.id, { contextWindow: Number(e.target.value) })
+                }
+                options={[
+                  { value: "4096", label: "4,096 tokens (4K)" },
+                  { value: "8192", label: "8,192 tokens (8K)" },
+                  { value: "16384", label: "16,384 tokens (16K)" },
+                  { value: "32768", label: "32,768 tokens (32K)" },
+                  { value: "65536", label: "65,536 tokens (64K)" },
+                  { value: "131072", label: "131,072 tokens (128K)" },
+                ]}
+              />
+              <Select
+                label="Max Output Tokens"
+                value={String(currentAgent.maxTokens)}
+                onChange={(e) =>
+                  updateAgent(currentAgent.id, { maxTokens: Number(e.target.value) })
+                }
+                options={[
+                  { value: "512", label: "512 tokens" },
+                  { value: "1024", label: "1,024 tokens" },
+                  { value: "2048", label: "2,048 tokens" },
+                  { value: "4096", label: "4,096 tokens" },
+                  { value: "8192", label: "8,192 tokens" },
+                ]}
+              />
+              <div className="ps-field">
+                <label className="ps-field-label">Extended Thinking / Reasoning</label>
+                <label style={{ display: "flex", alignItems: "center", gap: 8, paddingTop: 6 }}>
+                  <input
+                    type="checkbox"
+                    checked={currentAgent.thinkingEnabled}
+                    onChange={(e) =>
+                      updateAgent(currentAgent.id, { thinkingEnabled: e.target.checked })
+                    }
+                  />
+                  <span>Enable reasoning tokens for supported models</span>
+                </label>
+              </div>
+              {currentAgent.thinkingEnabled && (
+                <Select
+                  label="Reasoning Effort"
+                  value={currentAgent.thinkingEffort}
+                  onChange={(e) =>
+                    updateAgent(currentAgent.id, {
+                      thinkingEffort: e.target.value as ThinkingEffort,
+                    })
+                  }
+                  options={[
+                    { value: "low", label: "Low" },
+                    { value: "medium", label: "Medium" },
+                    { value: "high", label: "High" },
+                  ]}
+                />
+              )}
+            </div>
+
+            <div className="ps-field" style={{ marginTop: 12, marginBottom: 0 }}>
+              <label className="ps-field-label">System Prompt &amp; Instructions</label>
+              <textarea
+                className="ps-input"
+                rows={5}
+                value={currentAgent.systemPrompt}
+                onChange={(e) => updateAgent(currentAgent.id, { systemPrompt: e.target.value })}
+                placeholder="System instructions for this agent role…"
+              />
+            </div>
+          </div>
+        </div>
       )}
 
       {/* TAB 4: SERVER & SYSTEM */}
