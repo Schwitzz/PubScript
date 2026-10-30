@@ -67,6 +67,7 @@ export function Settings() {
   const [probing, setProbing] = useState(false);
 
   // Server & Project Directory state
+  const [webPortDraft, setWebPortDraft] = useState<string>(String(s.webPort || 5173));
   const [portDraft, setPortDraft] = useState<string>(String(s.serverPort));
   const [projectDirDraft, setProjectDirDraft] = useState<string>(
     s.projectDirectory || "~/Documents/PubScript",
@@ -74,6 +75,7 @@ export function Settings() {
   const [browseProjectDirOpen, setBrowseProjectDirOpen] = useState<boolean>(false);
   const [serverOnline, setServerOnline] = useState<boolean>(false);
   const [activeRunningPort, setActiveRunningPort] = useState<number | null>(null);
+  const [activeRunningWebPort, setActiveRunningWebPort] = useState<number | null>(null);
   const [savingServerCfg, setSavingServerCfg] = useState<boolean>(false);
 
   useEffect(() => {
@@ -82,14 +84,19 @@ export function Settings() {
       if (cancelled) return;
       setServerOnline(res.online);
       setActiveRunningPort(res.activePort ?? res.port);
+      setActiveRunningWebPort(res.activeWebPort ?? res.webPort ?? s.webPort);
       if (res.online) {
         setPortDraft(String(res.port));
+        if (res.webPort) {
+          setWebPortDraft(String(res.webPort));
+        }
         if (res.projectDirectory) {
           setProjectDirDraft(res.projectDirectory);
         }
         set({
           serverEnabled: res.enabled,
           serverPort: res.port,
+          ...(res.webPort ? { webPort: res.webPort } : {}),
           serverStartOnBoot: res.startOnBoot,
           ...(res.projectDirectory ? { projectDirectory: res.projectDirectory } : {}),
         });
@@ -139,10 +146,28 @@ export function Settings() {
     }
   };
 
+  const handleApplyWebPort = async () => {
+    const parsed = parseInt(webPortDraft.trim(), 10);
+    if (Number.isNaN(parsed) || parsed < 1024 || parsed > 65535) {
+      toast.error("Please enter a valid web app port between 1024 and 65535");
+      return;
+    }
+    set({ webPort: parsed });
+    setSavingServerCfg(true);
+    try {
+      const res = await api.updateServerConfig({ webPort: parsed }, s.serverPort);
+      setServerOnline(res.online);
+      setActiveRunningWebPort(res.activeWebPort ?? parsed);
+      toast.success(`Web App port saved and active on http://localhost:${parsed}`);
+    } finally {
+      setSavingServerCfg(false);
+    }
+  };
+
   const handleApplyServerPort = async () => {
     const parsed = parseInt(portDraft.trim(), 10);
     if (Number.isNaN(parsed) || parsed < 1024 || parsed > 65535) {
-      toast.error("Please enter a valid port between 1024 and 65535");
+      toast.error("Please enter a valid API server port between 1024 and 65535");
       return;
     }
     set({ serverPort: parsed });
@@ -151,7 +176,7 @@ export function Settings() {
       const res = await api.updateServerConfig({ port: parsed }, s.serverPort);
       setServerOnline(res.online);
       setActiveRunningPort(res.activePort ?? parsed);
-      toast.success(`Server port saved (${parsed})`);
+      toast.success(`API Server port saved (${parsed})`);
     } finally {
       setSavingServerCfg(false);
     }
@@ -1004,9 +1029,48 @@ export function Settings() {
 
           <div className="ps-settings-row">
             <div>
-              <div className="ps-settings-label">Server port</div>
+              <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span>Web App Port</span>
+                <Badge variant={!s.serverEnabled ? "neutral" : "accent"}>
+                  {`http://localhost:${activeRunningWebPort ?? s.webPort}`}
+                </Badge>
+              </div>
               <div className="ps-settings-desc">
-                TCP port for the local/self-hosted PubScript server (1024–65535). Default: 8081 (web) / 18081 (desktop).
+                TCP port where the PubScript Web App UI is served (1024–65535). Default: 5173. Changing this immediately binds the web UI on the selected port.
+              </div>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <input
+                type="number"
+                className="ps-input"
+                min={1024}
+                max={65535}
+                style={{ width: 110 }}
+                value={webPortDraft}
+                onChange={(e) => setWebPortDraft(e.target.value)}
+                aria-label="Web app port"
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={savingServerCfg}
+                onClick={() => void handleApplyWebPort()}
+              >
+                Apply Web Port
+              </Button>
+            </div>
+          </div>
+
+          <div className="ps-settings-row">
+            <div>
+              <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span>API Server Port</span>
+                <Badge variant={!s.serverEnabled ? "neutral" : serverOnline ? "success" : "warning"}>
+                  {`Port ${activeRunningPort ?? s.serverPort}`}
+                </Badge>
+              </div>
+              <div className="ps-settings-desc">
+                TCP port for the PubScript API &amp; SQLite server (1024–65535). Default: 8081 (web) / 18081 (desktop).
               </div>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -1018,7 +1082,7 @@ export function Settings() {
                 style={{ width: 110 }}
                 value={portDraft}
                 onChange={(e) => setPortDraft(e.target.value)}
-                aria-label="Server port"
+                aria-label="API server port"
               />
               <Button
                 variant="secondary"
@@ -1026,7 +1090,7 @@ export function Settings() {
                 disabled={savingServerCfg}
                 onClick={() => void handleApplyServerPort()}
               >
-                Apply Port
+                Apply API Port
               </Button>
             </div>
           </div>
