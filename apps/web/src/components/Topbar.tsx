@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, useEffect } from "react";
 import { useLocation, NavLink, useNavigate } from "react-router-dom";
 import { useSettings } from "../store/settings.js";
 import { useProjectStore } from "../store/project-store.js";
+import { useAuth } from "./AuthGate.js";
 import { Badge } from "@pubscript/ui";
 import type { Entity } from "@pubscript/core";
 
@@ -30,6 +31,7 @@ function entityName(e: Entity): string {
 export function Topbar({ onOpenExport }: TopbarProps) {
   const location = useLocation();
   const navigate = useNavigate();
+  const { user, logout } = useAuth();
   const autoSave = useSettings((s) => s.autoSave);
   const aiSidebarOpen = useSettings((s) => s.aiSidebarOpen);
   const setSettings = useSettings((s) => s.set);
@@ -186,6 +188,23 @@ export function Topbar({ onOpenExport }: TopbarProps) {
       <NavLink to="/settings" className="ps-icon-btn" style={{ fontSize: 18 }} aria-label="Settings" title="Settings">
         ⚙
       </NavLink>
+
+      {user && (
+        <div style={{ display: "inline-flex", alignItems: "center", gap: 6, marginLeft: 4 }}>
+          <Badge variant="neutral" title={`${user.email} (${user.role})`}>
+            {`👤 ${user.displayName}`}
+          </Badge>
+          <button
+            type="button"
+            className="ps-nav-item"
+            onClick={() => void logout()}
+            style={{ width: "auto", padding: "5px 9px", fontSize: 12.5 }}
+            title="Sign out of PubScript"
+          >
+            Sign out
+          </button>
+        </div>
+      )}
     </header>
   );
 }

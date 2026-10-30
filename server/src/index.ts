@@ -20,7 +20,13 @@ import websocket from "@fastify/websocket";
 import { ZodError } from "zod";
 import { config } from "./config.js";
 import { openDb, ensureAdmin } from "./db.js";
-import { hashPassword, registerAuthHook, registerAuthRoutes } from "./auth.js";
+import {
+  hashPassword,
+  registerAuthHook,
+  registerAuthRoutes,
+  requireAdmin,
+  requireAuth,
+} from "./auth.js";
 import { registerRoutes } from "./routes.js";
 import { registerWs } from "./ws.js";
 import { registerAdminRoutes } from "./admin.js";
@@ -201,6 +207,11 @@ export async function buildApp() {
   }
 
   app.addHook("onRequest", async (req, reply) => {
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("X-Frame-Options", "SAMEORIGIN");
+    reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
+    reply.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+
     const cfg = loadPersistedServerSysConfig();
     const forwardedHost = (req.headers["x-forwarded-host"] as string | undefined) || req.headers.host;
     if (!isRequestHostAllowed(forwardedHost, cfg.allowedHosts)) {
@@ -322,7 +333,8 @@ export async function buildApp() {
     }
   }
 
-  app.get("/api/system/server-config", async () => {
+  app.get("/api/system/server-config", async (req) => {
+    requireAuth(req);
     const persisted = loadPersistedServerSysConfig();
     return {
       ok: true,
@@ -342,6 +354,7 @@ export async function buildApp() {
   });
 
   app.post("/api/system/server-config", async (req, reply) => {
+    requireAdmin(req);
     const body = (req.body ?? {}) as Partial<PersistedServerSysConfig>;
     const current = loadPersistedServerSysConfig();
     const nextPort =
@@ -397,6 +410,7 @@ export async function buildApp() {
   });
 
   app.get("/api/system/list-dirs", async (req) => {
+    requireAuth(req);
     const query = (req.query ?? {}) as { path?: string };
     const rawTarget = query.path ? expandTilde(query.path) : homedir();
     const target = existsSync(rawTarget) ? rawTarget : homedir();
@@ -429,6 +443,7 @@ export async function buildApp() {
   });
 
   app.post("/api/system/save-export", async (req, reply) => {
+    requireAuth(req);
     const body = (req.body ?? {}) as {
       directory?: string;
       fileName?: string;

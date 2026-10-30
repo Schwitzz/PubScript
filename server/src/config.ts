@@ -33,7 +33,12 @@ export interface ServerConfig {
 }
 
 export const config: ServerConfig = {
-  dbPath: env("PUBSCRIPT_DB", "./data/pubscript.sqlite"),
+  dbPath: env(
+    "PUBSCRIPT_DB",
+    process.env.VITEST || process.env.NODE_ENV === "test"
+      ? ":memory:"
+      : "./data/pubscript.sqlite",
+  ),
   port: envInt("PORT", 8080),
   origin: env("PUBSCRIPT_ORIGIN", "http://localhost:5173"),
   adminEmail: env("PUBSCRIPT_ADMIN_EMAIL", "admin@pubscript.local"),

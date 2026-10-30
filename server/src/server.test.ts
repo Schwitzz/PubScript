@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
+process.env.PUBSCRIPT_DB = ":memory:";
 import { buildApp } from "./index.js";
 
 afterEach(async () => {
@@ -92,6 +93,81 @@ describe("admin endpoints", () => {
         headers,
       });
       expect(delRes.statusCode).toBe(200);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("enforces first-install setup lock, login authentication, and protected system routes", async () => {
+    const app = await buildApp();
+    try {
+      // Unauthenticated system config request must be rejected with 401
+      const unauthSys = await app.inject({ method: "GET", url: "/api/system/server-config" });
+      expect(unauthSys.statusCode).toBe(401);
+
+      // Clear any users so we test fresh first-install state
+      app.db.prepare("DELETE FROM sessions").run();
+      app.db.prepare("DELETE FROM project_shares").run();
+      app.db.prepare("DELETE FROM projects").run();
+      app.db.prepare("DELETE FROM users").run();
+
+      const statusBefore = await app.inject({ method: "GET", url: "/api/auth/status" });
+      expect(statusBefore.statusCode).toBe(200);
+      expect(statusBefore.json()).toEqual({
+        initialized: false,
+        authenticated: false,
+        user: null,
+      });
+
+      const setupRes = await app.inject({
+        method: "POST",
+        url: "/api/auth/setup",
+        payload: {
+          email: "owner@example.com",
+          displayName: "Studio Owner",
+          password: "StrongPassword!2026",
+        },
+      });
+      expect(setupRes.statusCode).toBe(200);
+      const { token, user } = setupRes.json() as { token: string; user: { role: string } };
+      expect(token).toBeTruthy();
+      expect(user.role).toBe("admin");
+
+      // Second setup attempt must be forbidden once initialized
+      const secondSetup = await app.inject({
+        method: "POST",
+        url: "/api/auth/setup",
+        payload: {
+          email: "attacker@example.com",
+          displayName: "Attacker",
+          password: "StrongPassword!2026",
+        },
+      });
+      expect(secondSetup.statusCode).toBe(403);
+
+      // Login with wrong password must fail with 401
+      const badLogin = await app.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { email: "owner@example.com", password: "wrongpassword" },
+      });
+      expect(badLogin.statusCode).toBe(401);
+
+      // Login with valid password succeeds
+      const goodLogin = await app.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { email: "owner@example.com", password: "StrongPassword!2026" },
+      });
+      expect(goodLogin.statusCode).toBe(200);
+
+      // System config works with valid auth token
+      const authSys = await app.inject({
+        method: "GET",
+        url: "/api/system/server-config",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(authSys.statusCode).toBe(200);
     } finally {
       await app.close();
     }

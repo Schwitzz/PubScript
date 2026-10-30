@@ -2,8 +2,10 @@ import { createUlid, type AuditLogEntry, type Role, type User } from "@pubscript
 import { useSettings } from "./store/settings.js";
 
 const BASE = "/api";
-const TOKEN_KEY = "pubscript.admin.token";
-const LOCAL_USERS_KEY = "pubscript.local.admin.users.v1";
+const TOKEN_KEY = "pubscript.auth.token.v1";
+const LOCAL_AUTH_KEY = "pubscript.local.auth.v2";
+const LOCAL_SESSION_KEY = "pubscript.local.session.v2";
+const LOCAL_USERS_KEY = "pubscript.local.admin.users.v2";
 const LOCAL_AUDIT_KEY = "pubscript.local.admin.audit.v1";
 
 export interface AdminStats {
@@ -15,7 +17,19 @@ export interface AdminStats {
   disabledUsers: number;
 }
 
-function getStoredToken(): string | null {
+export interface AuthStatusResponse {
+  initialized: boolean;
+  authenticated: boolean;
+  user: User | null;
+}
+
+interface LocalAuthRecord {
+  user: User;
+  saltHex: string;
+  hashHex: string;
+}
+
+export function getStoredToken(): string | null {
   try {
     return localStorage.getItem(TOKEN_KEY);
   } catch {
@@ -23,7 +37,7 @@ function getStoredToken(): string | null {
   }
 }
 
-function setStoredToken(token: string | null): void {
+export function setStoredToken(token: string | null): void {
   try {
     if (token) localStorage.setItem(TOKEN_KEY, token);
     else localStorage.removeItem(TOKEN_KEY);
@@ -32,7 +46,101 @@ function setStoredToken(token: string | null): void {
   }
 }
 
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.length % 2 === 0 ? hex : "0" + hex;
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+async function derivePbkdf2Hex(password: string, saltHex: string): Promise<string> {
+  if (typeof crypto !== "undefined" && crypto.subtle) {
+    const enc = new TextEncoder();
+    const keyMaterial = await crypto.subtle.importKey(
+      "raw",
+      enc.encode(password),
+      { name: "PBKDF2" },
+      false,
+      ["deriveBits"],
+    );
+    const saltBytes = hexToBytes(saltHex);
+    const bits = await crypto.subtle.deriveBits(
+      {
+        name: "PBKDF2",
+        salt: saltBytes.buffer as ArrayBuffer,
+        iterations: 150_000,
+        hash: "SHA-256",
+      },
+      keyMaterial,
+      256,
+    );
+    return bytesToHex(new Uint8Array(bits));
+  }
+  // Fallback only if SubtleCrypto is unavailable in test env
+  return btoa(`${saltHex}:${password}`);
+}
+
+function loadLocalAuthRecords(): LocalAuthRecord[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_AUTH_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as LocalAuthRecord[];
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    /* ignore */
+  }
+  return [];
+}
+
+function saveLocalAuthRecords(records: LocalAuthRecord[]): void {
+  try {
+    localStorage.setItem(LOCAL_AUTH_KEY, JSON.stringify(records));
+    localStorage.setItem(
+      LOCAL_USERS_KEY,
+      JSON.stringify(records.map((r) => r.user)),
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+function getLocalSessionUser(): User | null {
+  try {
+    const userId = sessionStorage.getItem(LOCAL_SESSION_KEY) ?? localStorage.getItem(LOCAL_SESSION_KEY);
+    if (!userId) return null;
+    const rec = loadLocalAuthRecords().find((r) => r.user.id === userId && !r.user.disabled);
+    return rec?.user ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function setLocalSessionUser(user: User | null): void {
+  try {
+    if (user) {
+      sessionStorage.setItem(LOCAL_SESSION_KEY, user.id);
+      localStorage.setItem(LOCAL_SESSION_KEY, user.id);
+    } else {
+      sessionStorage.removeItem(LOCAL_SESSION_KEY);
+      localStorage.removeItem(LOCAL_SESSION_KEY);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 function loadLocalUsers(): User[] {
+  const fromAuth = loadLocalAuthRecords().map((r) => r.user);
+  if (fromAuth.length > 0) return fromAuth;
   try {
     const raw = localStorage.getItem(LOCAL_USERS_KEY);
     if (raw) {
@@ -42,30 +150,7 @@ function loadLocalUsers(): User[] {
   } catch {
     /* ignore */
   }
-  const initial: User[] = [
-    {
-      id: createUlid(),
-      email: "admin@pubscript.local",
-      displayName: "Local Admin",
-      role: "admin",
-      disabled: false,
-      createdAt: new Date().toISOString(),
-    },
-    {
-      id: createUlid(),
-      email: "mara@pubscript.local",
-      displayName: "Mara Vell",
-      role: "author",
-      disabled: false,
-      createdAt: new Date().toISOString(),
-    },
-  ];
-  try {
-    localStorage.setItem(LOCAL_USERS_KEY, JSON.stringify(initial));
-  } catch {
-    /* ignore */
-  }
-  return initial;
+  return [];
 }
 
 function saveLocalUsers(users: User[]): void {
@@ -86,29 +171,15 @@ function loadLocalAudit(): AuditLogEntry[] {
   } catch {
     /* ignore */
   }
-  const initial: AuditLogEntry[] = [
-    {
-      id: createUlid(),
-      at: new Date().toISOString(),
-      userId: "admin@pubscript.local",
-      action: "admin.bootstrap",
-      detail: { email: "admin@pubscript.local" },
-    },
-  ];
-  try {
-    localStorage.setItem(LOCAL_AUDIT_KEY, JSON.stringify(initial));
-  } catch {
-    /* ignore */
-  }
-  return initial;
+  return [];
 }
 
-function appendLocalAudit(action: string, detail: Record<string, unknown>): void {
+function appendLocalAudit(action: string, detail: Record<string, unknown>, userId = "admin"): void {
   const entries = loadLocalAudit();
   entries.unshift({
     id: createUlid(),
     at: new Date().toISOString(),
-    userId: "admin@pubscript.local",
+    userId,
     action,
     detail,
   });
@@ -119,35 +190,22 @@ function appendLocalAudit(action: string, detail: Record<string, unknown>): void
   }
 }
 
-async function bootstrapAdminSession(): Promise<string | null> {
-  try {
-    const res = await fetch(`${BASE}/auth/bootstrap-admin`, {
-      method: "POST",
-      credentials: "include",
-    });
-    const ct = res.headers.get("content-type") ?? "";
-    if (!res.ok || !ct.includes("application/json")) return null;
-    const data = (await res.json()) as { token?: string };
-    if (data.token) {
-      setStoredToken(data.token);
-      return data.token;
-    }
-  } catch {
-    /* server offline */
-  }
-  return null;
+function authHeaders(extra?: Record<string, string>): Record<string, string> {
+  const token = getStoredToken();
+  return {
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(extra ?? {}),
+  };
 }
 
-async function request<T>(path: string, init?: RequestInit, retried = false): Promise<T> {
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const { serverEnabled } = useSettings.getState();
   if (!serverEnabled) {
     throw new Error("Server disabled in settings (Local Storage Mode)");
   }
-  const token = getStoredToken();
   const headers: Record<string, string> = {
     ...(init?.body ? { "Content-Type": "application/json" } : {}),
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...((init?.headers as Record<string, string> | undefined) ?? {}),
+    ...authHeaders(init?.headers as Record<string, string> | undefined),
   };
 
   const res = await fetch(`${BASE}${path}`, {
@@ -158,19 +216,13 @@ async function request<T>(path: string, init?: RequestInit, retried = false): Pr
 
   const contentType = res.headers.get("content-type") ?? "";
 
-  if (res.status === 401 && !retried) {
-    const newToken = await bootstrapAdminSession();
-    if (newToken) {
-      return request<T>(path, init, true);
-    }
-  }
-
   if (!res.ok) {
     let detail = res.statusText;
     if (contentType.includes("application/json")) {
       try {
-        const body = (await res.json()) as { error?: string };
-        if (body.error) detail = body.error;
+        const body = (await res.json()) as { error?: string; message?: string };
+        if (body.message) detail = body.message;
+        else if (body.error) detail = body.error;
       } catch {
         /* ignore */
       }
@@ -188,7 +240,189 @@ async function request<T>(path: string, init?: RequestInit, retried = false): Pr
 }
 
 export const api = {
-  // Admin
+  // ---- Auth & First-Install Setup ----
+  authStatus: async (): Promise<AuthStatusResponse> => {
+    try {
+      const res = await fetch(`${BASE}/auth/status`, {
+        credentials: "include",
+        headers: authHeaders(),
+      });
+      const ct = res.headers.get("content-type") ?? "";
+      if (res.ok && ct.includes("application/json")) {
+        const data = (await res.json()) as AuthStatusResponse;
+        return data;
+      }
+    } catch {
+      /* offline fallback */
+    }
+    const records = loadLocalAuthRecords();
+    const currentUser = getLocalSessionUser();
+    return {
+      initialized: records.length > 0,
+      authenticated: Boolean(currentUser),
+      user: currentUser,
+    };
+  },
+
+  setupAdmin: async (input: {
+    email: string;
+    displayName: string;
+    password: string;
+  }): Promise<{ token: string; user: User }> => {
+    const cleanEmail = input.email.trim().toLowerCase();
+    const cleanName = input.displayName.trim();
+    const salt = new Uint8Array(16);
+    if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+      crypto.getRandomValues(salt);
+    }
+    const saltHex = bytesToHex(salt);
+    const hashHex = await derivePbkdf2Hex(input.password, saltHex);
+
+    try {
+      const res = await fetch(`${BASE}/auth/setup`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: cleanEmail,
+          displayName: cleanName,
+          password: input.password,
+        }),
+      });
+      const ct = res.headers.get("content-type") ?? "";
+      if (ct.includes("application/json")) {
+        const data = (await res.json()) as {
+          token?: string;
+          user?: User;
+          error?: string;
+          message?: string;
+        };
+        if (!res.ok) {
+          throw new Error(data.message ?? data.error ?? "Failed to set up administrator account");
+        }
+        if (data.token && data.user) {
+          setStoredToken(data.token);
+          saveLocalAuthRecords([{ user: data.user, saltHex, hashHex }]);
+          setLocalSessionUser(data.user);
+          return { token: data.token, user: data.user };
+        }
+      }
+    } catch (e) {
+      if (e instanceof Error && (e.message.includes("already_initialized") || e.message.includes("already been"))) {
+        throw e;
+      }
+    }
+
+    // Offline local setup fallback
+    const existing = loadLocalAuthRecords();
+    if (existing.length > 0) {
+      throw new Error("Administrator account has already been created. Please sign in.");
+    }
+    const localUser: User = {
+      id: createUlid(),
+      email: cleanEmail,
+      displayName: cleanName,
+      role: "admin",
+      disabled: false,
+      createdAt: new Date().toISOString(),
+    };
+    const token = createUlid();
+    setStoredToken(token);
+    saveLocalAuthRecords([{ user: localUser, saltHex, hashHex }]);
+    setLocalSessionUser(localUser);
+    appendLocalAudit("auth.setup", { email: cleanEmail }, localUser.id);
+    return { token, user: localUser };
+  },
+
+  login: async (email: string, password: string): Promise<{ token: string; user: User }> => {
+    const cleanEmail = email.trim().toLowerCase();
+    try {
+      const res = await fetch(`${BASE}/auth/login`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: cleanEmail, password }),
+      });
+      const ct = res.headers.get("content-type") ?? "";
+      if (ct.includes("application/json")) {
+        const data = (await res.json()) as {
+          token?: string;
+          user?: User;
+          error?: string;
+        };
+        if (res.status === 429) {
+          throw new Error("Too many sign-in attempts. Please wait a minute and try again.");
+        }
+        if (!res.ok || !data.token || !data.user) {
+          throw new Error("Invalid email or password.");
+        }
+        setStoredToken(data.token);
+        setLocalSessionUser(data.user);
+        return { token: data.token, user: data.user };
+      }
+    } catch (e) {
+      if (
+        e instanceof Error &&
+        (e.message.includes("Invalid email") || e.message.includes("Too many sign-in"))
+      ) {
+        throw e;
+      }
+    }
+
+    // Offline local verification fallback
+    const records = loadLocalAuthRecords();
+    const record = records.find((r) => r.user.email.toLowerCase() === cleanEmail);
+    if (!record || record.user.disabled) {
+      throw new Error("Invalid email or password.");
+    }
+    const candidateHash = await derivePbkdf2Hex(password, record.saltHex);
+    if (candidateHash !== record.hashHex) {
+      appendLocalAudit("auth.login_failed", { email: cleanEmail }, record.user.id);
+      throw new Error("Invalid email or password.");
+    }
+    const token = createUlid();
+    setStoredToken(token);
+    setLocalSessionUser(record.user);
+    appendLocalAudit("auth.login", { email: cleanEmail }, record.user.id);
+    return { token, user: record.user };
+  },
+
+  logout: async (): Promise<{ ok: true }> => {
+    try {
+      await fetch(`${BASE}/auth/logout`, {
+        method: "POST",
+        credentials: "include",
+        headers: authHeaders(),
+      });
+    } catch {
+      /* ignore */
+    }
+    setStoredToken(null);
+    setLocalSessionUser(null);
+    return { ok: true };
+  },
+
+  changePassword: async (
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<{ ok: true }> => {
+    const out = await request<{ ok: true; token?: string }>("/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    if (out.token) setStoredToken(out.token);
+    return { ok: true };
+  },
+
+  me: () => request<{ user: User | null }>("/auth/me"),
+
+  register: (email: string, password: string, displayName: string) =>
+    request<{ token: string; user: User }>("/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ email, password, displayName }),
+    }),
+
+  // ---- Admin ----
   adminStats: async (): Promise<AdminStats> => {
     try {
       return await request<AdminStats>("/admin/stats");
@@ -237,15 +471,19 @@ export const api = {
       }
       const created: User = {
         id: createUlid(),
-        email: input.email,
-        displayName: input.displayName,
+        email: input.email.trim().toLowerCase(),
+        displayName: input.displayName.trim(),
         role: input.role,
         disabled: false,
         createdAt: new Date().toISOString(),
       };
       users.unshift(created);
       saveLocalUsers(users);
-      appendLocalAudit("user_create", { targetId: created.id, email: created.email, role: created.role });
+      appendLocalAudit("user_create", {
+        targetId: created.id,
+        email: created.email,
+        role: created.role,
+      });
       return created;
     }
   },
@@ -350,23 +588,6 @@ export const api = {
     }
   },
 
-  // Auth
-  me: () => request<{ user: User | null }>("/auth/me"),
-
-  login: (email: string, password: string) =>
-    request<{ token: string; user: User }>("/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ email, password }),
-    }),
-
-  register: (email: string, password: string, displayName: string) =>
-    request<{ token: string; user: User }>("/auth/register", {
-      method: "POST",
-      body: JSON.stringify({ email, password, displayName }),
-    }),
-
-  logout: () => request<{ ok: true }>("/auth/logout", { method: "POST" }),
-
   getServerConfig: async (portHint?: number): Promise<{
     online: boolean;
     enabled: boolean;
@@ -386,7 +607,10 @@ export const api = {
     ];
     for (const url of endpoints) {
       try {
-        const res = await fetch(url, { credentials: "include" });
+        const res = await fetch(url, {
+          credentials: "include",
+          headers: authHeaders(),
+        });
         const ct = res.headers.get("content-type") ?? "";
         if (res.ok && ct.includes("application/json")) {
           const data = (await res.json()) as {
@@ -463,7 +687,7 @@ export const api = {
         const res = await fetch(url, {
           method: "POST",
           credentials: "include",
-          headers: { "Content-Type": "application/json" },
+          headers: authHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify(patch),
         });
         const ct = res.headers.get("content-type") ?? "";
@@ -527,7 +751,10 @@ export const api = {
     ];
     for (const url of endpoints) {
       try {
-        const res = await fetch(url, { credentials: "include" });
+        const res = await fetch(url, {
+          credentials: "include",
+          headers: authHeaders(),
+        });
         const ct = res.headers.get("content-type") ?? "";
         if (res.ok && ct.includes("application/json")) {
           const data = (await res.json()) as {
@@ -585,7 +812,7 @@ export const api = {
         const res = await fetch(url, {
           method: "POST",
           credentials: "include",
-          headers: { "Content-Type": "application/json" },
+          headers: authHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             directory: params.directory,
             fileName: params.fileName,
