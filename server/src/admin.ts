@@ -70,6 +70,15 @@ export function registerAdminRoutes(app: FastifyInstance): void {
 
       const fields: string[] = [];
       const values: unknown[] = [];
+      if (body.email !== undefined) {
+        const cleanEmail = body.email.trim().toLowerCase();
+        const taken = db
+          .prepare("SELECT id FROM users WHERE LOWER(email) = ? AND id != ?")
+          .get(cleanEmail, id);
+        if (taken) throw instance.httpErrors.create(409, { error: "email_taken" });
+        fields.push("email = ?");
+        values.push(cleanEmail);
+      }
       if (body.displayName !== undefined) {
         fields.push("display_name = ?");
         values.push(body.displayName);
@@ -189,6 +198,7 @@ const userCreate = z.object({
 });
 
 const userPatch = z.object({
+  email: z.string().trim().toLowerCase().email().optional(),
   role: z.enum(["admin", "author"]).optional(),
   disabled: z.boolean().optional(),
   displayName: z.string().min(1).max(80).optional(),

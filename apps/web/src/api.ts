@@ -490,7 +490,7 @@ export const api = {
 
   updateUser: async (
     id: string,
-    patch: { displayName?: string; role?: Role; disabled?: boolean; password?: string },
+    patch: { email?: string; displayName?: string; role?: Role; disabled?: boolean; password?: string },
   ): Promise<User> => {
     try {
       return await request<User>(`/admin/users/${id}`, {
@@ -503,6 +503,7 @@ export const api = {
       if (idx === -1) throw new Error("User not found");
       const updated: User = {
         ...users[idx]!,
+        ...(patch.email !== undefined ? { email: patch.email.trim().toLowerCase() } : {}),
         ...(patch.displayName !== undefined ? { displayName: patch.displayName } : {}),
         ...(patch.role !== undefined ? { role: patch.role } : {}),
         ...(patch.disabled !== undefined ? { disabled: patch.disabled } : {}),

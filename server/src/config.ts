@@ -2,8 +2,12 @@
  * Environment-driven server configuration.
  *
  * All values are read from `process.env` at import time with sensible
- * defaults so the server boots with zero configuration for local dev.
+ * defaults so the server and desktop app share the same canonical user data
+ * directory (`~/.local/share/pubscript/pubscript.sqlite`).
  */
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 function env(key: string, fallback: string): string {
   const value = process.env[key];
@@ -15,6 +19,18 @@ function envInt(key: string, fallback: number): number {
   if (raw === undefined || raw === "") return fallback;
   const n = Number.parseInt(raw, 10);
   return Number.isFinite(n) ? n : fallback;
+}
+
+function defaultDatabasePath(): string {
+  if (process.env.VITEST || process.env.NODE_ENV === "test") {
+    return ":memory:";
+  }
+  // In Docker container runtime, use /app/data/pubscript.sqlite if /app/data exists
+  if (existsSync("/app/data")) {
+    return "/app/data/pubscript.sqlite";
+  }
+  const dataHome = process.env.XDG_DATA_HOME || join(homedir(), ".local", "share");
+  return join(dataHome, "pubscript", "pubscript.sqlite");
 }
 
 export interface ServerConfig {
@@ -33,12 +49,7 @@ export interface ServerConfig {
 }
 
 export const config: ServerConfig = {
-  dbPath: env(
-    "PUBSCRIPT_DB",
-    process.env.VITEST || process.env.NODE_ENV === "test"
-      ? ":memory:"
-      : "./data/pubscript.sqlite",
-  ),
+  dbPath: env("PUBSCRIPT_DB", defaultDatabasePath()),
   port: envInt("PORT", 8080),
   origin: env("PUBSCRIPT_ORIGIN", "http://localhost:5173"),
   adminEmail: env("PUBSCRIPT_ADMIN_EMAIL", "admin@pubscript.local"),
