@@ -32,6 +32,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@pubscript/ai':
+        specifier: workspace:*
+        version: link:../../packages/ai
       '@pubscript/core':
         specifier: workspace:*
         version: link:../../packages/core

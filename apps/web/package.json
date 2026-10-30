@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@pubscript/ai": "workspace:*",
     "@pubscript/core": "workspace:*",
     "@pubscript/editor": "workspace:*",
     "@pubscript/exporters": "workspace:*",
