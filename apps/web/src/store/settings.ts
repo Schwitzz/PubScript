@@ -274,6 +274,8 @@ export interface AppSettings {
   activeAgentId: string;
   // Local / Self-Hosted Server & Startup Settings
   serverEnabled: boolean;
+  serverHost: string;
+  allowedHosts: string;
   webPort: number;
   serverPort: number;
   serverStartOnBoot: boolean;
@@ -310,6 +312,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   activeAgentId: DEFAULT_AI_AGENTS[0]!.id,
   // Local / Self-Hosted Server & Startup Settings
   serverEnabled: true,
+  serverHost: "127.0.0.1",
+  allowedHosts: "localhost, 127.0.0.1",
   webPort: 5173,
   serverPort: 8081,
   serverStartOnBoot: false,

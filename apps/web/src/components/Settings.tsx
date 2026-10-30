@@ -67,6 +67,10 @@ export function Settings() {
   const [probing, setProbing] = useState(false);
 
   // Server & Project Directory state
+  const [hostDraft, setHostDraft] = useState<string>(s.serverHost || "127.0.0.1");
+  const [allowedHostsDraft, setAllowedHostsDraft] = useState<string>(
+    s.allowedHosts || "localhost, 127.0.0.1",
+  );
   const [webPortDraft, setWebPortDraft] = useState<string>(String(s.webPort || 5173));
   const [portDraft, setPortDraft] = useState<string>(String(s.serverPort));
   const [projectDirDraft, setProjectDirDraft] = useState<string>(
@@ -74,6 +78,7 @@ export function Settings() {
   );
   const [browseProjectDirOpen, setBrowseProjectDirOpen] = useState<boolean>(false);
   const [serverOnline, setServerOnline] = useState<boolean>(false);
+  const [activeRunningHost, setActiveRunningHost] = useState<string>(s.serverHost || "127.0.0.1");
   const [activeRunningPort, setActiveRunningPort] = useState<number | null>(null);
   const [activeRunningWebPort, setActiveRunningWebPort] = useState<number | null>(null);
   const [savingServerCfg, setSavingServerCfg] = useState<boolean>(false);
@@ -83,9 +88,12 @@ export function Settings() {
     void api.getServerConfig(s.serverPort).then((res) => {
       if (cancelled) return;
       setServerOnline(res.online);
+      setActiveRunningHost(res.activeHost ?? res.host ?? s.serverHost);
       setActiveRunningPort(res.activePort ?? res.port);
       setActiveRunningWebPort(res.activeWebPort ?? res.webPort ?? s.webPort);
       if (res.online) {
+        if (res.host) setHostDraft(res.host);
+        if (res.allowedHosts) setAllowedHostsDraft(res.allowedHosts);
         setPortDraft(String(res.port));
         if (res.webPort) {
           setWebPortDraft(String(res.webPort));
@@ -95,6 +103,8 @@ export function Settings() {
         }
         set({
           serverEnabled: res.enabled,
+          ...(res.host ? { serverHost: res.host } : {}),
+          ...(res.allowedHosts ? { allowedHosts: res.allowedHosts } : {}),
           serverPort: res.port,
           ...(res.webPort ? { webPort: res.webPort } : {}),
           serverStartOnBoot: res.startOnBoot,
@@ -141,6 +151,26 @@ export function Settings() {
           ? `Server enabled (port ${s.serverPort})`
           : "Server toggled off — using Local Offline Storage mode",
       );
+    } finally {
+      setSavingServerCfg(false);
+    }
+  };
+
+  const handleApplyHostAndAllowed = async (overrideHost?: string, overrideAllowed?: string) => {
+    const nextHost = (overrideHost ?? hostDraft).trim() || "127.0.0.1";
+    const nextAllowed = (overrideAllowed ?? allowedHostsDraft).trim() || "localhost, 127.0.0.1";
+    setHostDraft(nextHost);
+    setAllowedHostsDraft(nextAllowed);
+    set({ serverHost: nextHost, allowedHosts: nextAllowed });
+    setSavingServerCfg(true);
+    try {
+      const res = await api.updateServerConfig(
+        { host: nextHost, allowedHosts: nextAllowed },
+        s.serverPort,
+      );
+      setServerOnline(res.online);
+      setActiveRunningHost(res.activeHost ?? nextHost);
+      toast.success(`Host (${nextHost}) & Allowed Hosts updated`);
     } finally {
       setSavingServerCfg(false);
     }
@@ -1027,12 +1057,113 @@ export function Settings() {
             </label>
           </div>
 
+          <div className="ps-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+              <div>
+                <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span>Bind Host IP</span>
+                  <Badge variant={!s.serverEnabled ? "neutral" : "accent"}>
+                    {`${activeRunningHost || s.serverHost}:${activeRunningWebPort ?? s.webPort}`}
+                  </Badge>
+                </div>
+                <div className="ps-settings-desc">
+                  IP address the server listens on. Default is <code>127.0.0.1</code> (localhost only). Set to <code>0.0.0.0</code> to expose on all network interfaces for a reverse proxy or LAN.
+                </div>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <Button
+                  variant={hostDraft === "127.0.0.1" ? "primary" : "secondary"}
+                  size="sm"
+                  onClick={() => void handleApplyHostAndAllowed("127.0.0.1", allowedHostsDraft)}
+                >
+                  127.0.0.1 (Localhost)
+                </Button>
+                <Button
+                  variant={hostDraft === "0.0.0.0" ? "primary" : "secondary"}
+                  size="sm"
+                  onClick={() =>
+                    void handleApplyHostAndAllowed(
+                      "0.0.0.0",
+                      allowedHostsDraft.includes("0.0.0.0")
+                        ? allowedHostsDraft
+                        : `${allowedHostsDraft}, 0.0.0.0`,
+                    )
+                  }
+                >
+                  0.0.0.0 (All Interfaces)
+                </Button>
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <input
+                type="text"
+                className="ps-input"
+                style={{ width: 200, fontFamily: "var(--ps-font-mono)", fontSize: 12.5 }}
+                value={hostDraft}
+                onChange={(e) => setHostDraft(e.target.value)}
+                placeholder="127.0.0.1 or 0.0.0.0"
+                aria-label="Bind host IP"
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={savingServerCfg}
+                onClick={() => void handleApplyHostAndAllowed()}
+              >
+                Apply Host IP
+              </Button>
+            </div>
+          </div>
+
+          <div className="ps-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
+            <div>
+              <div className="ps-settings-label">Allowed Hosts / Reverse Proxy Domain URLs</div>
+              <div className="ps-settings-desc">
+                Comma-separated list of allowable hostnames, IPs, or domain URLs (e.g. <code>localhost, 127.0.0.1, https://pubscript.mydomain.com, *.mydomain.com, 0.0.0.0</code>).
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <input
+                type="text"
+                className="ps-input"
+                style={{ flex: 1, minWidth: 260, fontFamily: "var(--ps-font-mono)", fontSize: 12.5 }}
+                value={allowedHostsDraft}
+                onChange={(e) => setAllowedHostsDraft(e.target.value)}
+                placeholder="localhost, 127.0.0.1, https://write.example.com"
+                aria-label="Allowed hosts and domains"
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={savingServerCfg}
+                onClick={() =>
+                  void handleApplyHostAndAllowed(
+                    hostDraft,
+                    allowedHostsDraft.includes("*")
+                      ? allowedHostsDraft
+                      : `${allowedHostsDraft}, 0.0.0.0, *`,
+                  )
+                }
+              >
+                + Allow All (0.0.0.0 / *)
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={savingServerCfg}
+                onClick={() => void handleApplyHostAndAllowed()}
+              >
+                Save Allowed Hosts
+              </Button>
+            </div>
+          </div>
+
           <div className="ps-settings-row">
             <div>
               <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <span>Web App Port</span>
                 <Badge variant={!s.serverEnabled ? "neutral" : "accent"}>
-                  {`http://localhost:${activeRunningWebPort ?? s.webPort}`}
+                  {`http://${activeRunningHost || s.serverHost}:${activeRunningWebPort ?? s.webPort}`}
                 </Badge>
               </div>
               <div className="ps-settings-desc">
