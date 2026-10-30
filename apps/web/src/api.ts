@@ -190,6 +190,18 @@ function appendLocalAudit(action: string, detail: Record<string, unknown>, userI
   }
 }
 
+function buildHostEndpoints(path: string, portHint?: number): string[] {
+  const list = [path];
+  if (portHint && typeof window !== "undefined" && window.location) {
+    const host = window.location.hostname || "localhost";
+    const proto = window.location.protocol === "https:" ? "https:" : "http:";
+    if (String(portHint) !== window.location.port) {
+      list.push(`${proto}//${host}:${portHint}${path}`);
+    }
+  }
+  return list;
+}
+
 function authHeaders(extra?: Record<string, string>): Record<string, string> {
   const token = getStoredToken();
   return {
@@ -602,10 +614,7 @@ export const api = {
     startOnBoot: boolean;
     projectDirectory?: string;
   }> => {
-    const endpoints = [
-      "/api/system/server-config",
-      ...(portHint ? [`http://localhost:${portHint}/api/system/server-config`] : []),
-    ];
+    const endpoints = buildHostEndpoints("/api/system/server-config", portHint);
     for (const url of endpoints) {
       try {
         const res = await fetch(url, {
@@ -679,10 +688,7 @@ export const api = {
     startOnBoot: boolean;
     projectDirectory?: string;
   }> => {
-    const endpoints = [
-      "/api/system/server-config",
-      ...(portHint ? [`http://localhost:${portHint}/api/system/server-config`] : []),
-    ];
+    const endpoints = buildHostEndpoints("/api/system/server-config", portHint);
     for (const url of endpoints) {
       try {
         const res = await fetch(url, {
@@ -746,10 +752,7 @@ export const api = {
     directories: { name: string; path: string }[];
   }> => {
     const query = dirPath ? `?path=${encodeURIComponent(dirPath)}` : "";
-    const endpoints = [
-      `/api/system/list-dirs${query}`,
-      ...(portHint ? [`http://localhost:${portHint}/api/system/list-dirs${query}`] : []),
-    ];
+    const endpoints = buildHostEndpoints(`/api/system/list-dirs${query}`, portHint);
     for (const url of endpoints) {
       try {
         const res = await fetch(url, {
@@ -804,10 +807,7 @@ export const api = {
     }
     const base64Data = btoa(binary);
 
-    const endpoints = [
-      "/api/system/save-export",
-      ...(portHint ? [`http://localhost:${portHint}/api/system/save-export`] : []),
-    ];
+    const endpoints = buildHostEndpoints("/api/system/save-export", portHint);
     for (const url of endpoints) {
       try {
         const res = await fetch(url, {

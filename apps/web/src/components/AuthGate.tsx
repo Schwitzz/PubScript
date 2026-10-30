@@ -2,6 +2,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import type { User } from "@pubscript/core";
 import { Badge, Button, toast } from "@pubscript/ui";
 import { api } from "../api.js";
+import { useProjectStore } from "../store/project-store.js";
+import { useSettings } from "../store/settings.js";
 
 interface AuthContextValue {
   user: User | null;
@@ -76,6 +78,23 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [refreshAuth]);
+
+  useEffect(() => {
+    if (authenticated) {
+      void useProjectStore.getState().init();
+      void api.getServerConfig().then((cfg) => {
+        if (cfg.online && cfg.projectDirectory) {
+          useSettings.getState().set({
+            projectDirectory: cfg.projectDirectory,
+            ...(cfg.host ? { serverHost: cfg.host } : {}),
+            ...(cfg.allowedHosts ? { allowedHosts: cfg.allowedHosts } : {}),
+            ...(cfg.port ? { serverPort: cfg.port } : {}),
+            ...(cfg.webPort ? { webPort: cfg.webPort } : {}),
+          });
+        }
+      });
+    }
+  }, [authenticated]);
 
   const logout = useCallback(async () => {
     await api.logout();

@@ -167,7 +167,7 @@ export function canAccessProject(
     | { owner_id: string }
     | undefined;
   if (!proj) return false;
-  if (proj.owner_id === user.id) return true;
+  if (user.role === "admin" || proj.owner_id === user.id) return true;
   const share = db
     .prepare("SELECT perm FROM project_shares WHERE project_id = ? AND user_id = ?")
     .get(projectId, user.id) as { perm: "read" | "edit" } | undefined;

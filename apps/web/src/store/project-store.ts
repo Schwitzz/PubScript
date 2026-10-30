@@ -10,6 +10,7 @@
 import {
   createAutosave,
   createPlotBeat,
+  createServerClient,
   type AutosaveState,
   type Board,
   type Chapter,
@@ -24,6 +25,8 @@ import {
 import { storageLocal } from "@pubscript/core/local";
 import { createUlid } from "@pubscript/core";
 import { create } from "zustand";
+import { getStoredToken } from "../api.js";
+import { useSettings } from "./settings.js";
 import { seedDemoProject } from "./seed.js";
 import { PLOT_TEMPLATES } from "../features/plot/templates.js";
 
@@ -295,6 +298,78 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
     return stats;
   }
 
+  async function migrateLocalToHostIfEmpty(serverAdapter: StorageAdapter): Promise<ProjectMeta[]> {
+    let hostProjects = await serverAdapter.listProjects();
+    if (hostProjects.length > 0) return hostProjects;
+
+    try {
+      const localProjects = await storageLocal.listProjects();
+      if (localProjects.length > 0) {
+        for (const lp of localProjects) {
+          const created = await serverAdapter.createProject({
+            title: lp.title,
+            cover: lp.cover,
+          });
+          const localBooks = await storageLocal.listBooks(lp.id);
+          for (const lb of localBooks) {
+            const createdBook = await serverAdapter.createBook({
+              projectId: created.id,
+              title: lb.title,
+            });
+            const localChapters = await storageLocal.listChapters(lb.id);
+            for (const lch of localChapters) {
+              await serverAdapter.saveDocument({
+                id: lch.id,
+                projectId: created.id,
+                bookId: createdBook.id,
+                title: lch.title,
+                doc: lch.doc,
+                rev: Math.max(0, (lch.rev ?? 1) - 1),
+              });
+            }
+          }
+          const localEntities = await storageLocal.listEntities(lp.id);
+          for (const le of localEntities) {
+            await serverAdapter.saveEntity({ ...le, projectId: created.id });
+          }
+          const localBeats = await storageLocal.listPlotBeats(lp.id);
+          for (const lbeat of localBeats) {
+            await serverAdapter.savePlotBeat({ ...lbeat, projectId: created.id });
+          }
+          const localBoard = await storageLocal.getBoard(lp.id);
+          if (localBoard) {
+            await serverAdapter.saveBoard({ ...localBoard, projectId: created.id });
+          }
+        }
+        hostProjects = await serverAdapter.listProjects();
+      }
+    } catch {
+      /* ignore local migration errors */
+    }
+    return hostProjects;
+  }
+
+  async function resolveHostOrLocalAdapter(): Promise<{
+    adapter: StorageAdapter;
+    projects: ProjectMeta[];
+  }> {
+    const { serverEnabled } = useSettings.getState();
+    if (serverEnabled) {
+      try {
+        const serverAdapter = createServerClient({
+          baseUrl: "",
+          getToken: () => getStoredToken(),
+        });
+        const projects = await migrateLocalToHostIfEmpty(serverAdapter);
+        return { adapter: serverAdapter, projects };
+      } catch {
+        /* Host server unreachable or unauthenticated (e.g. unit test environment) */
+      }
+    }
+    const projects = await storageLocal.listProjects();
+    return { adapter: storageLocal, projects };
+  }
+
   return {
     adapter: null,
     projects: [],
@@ -321,8 +396,9 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
     init: async () => {
       set({ status: "loading", error: null });
       try {
-        const adapter = storageLocal;
-        let projects = await adapter.listProjects();
+        const resolved = await resolveHostOrLocalAdapter();
+        const adapter = resolved.adapter;
+        let projects = resolved.projects;
         if (projects.length === 0) {
           await seedDemoProject(adapter);
           projects = await adapter.listProjects();
@@ -341,9 +417,13 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
           (preferredId ? projects.find((p) => p.id === preferredId) : undefined) ??
           projects[0]!;
 
-        const books = await adapter.listBooks(project.id);
-        const book = books[0];
-        const chapters = book ? await adapter.listChapters(book.id) : [];
+        let books = await adapter.listBooks(project.id);
+        let book = books[0];
+        if (!book) {
+          book = await adapter.createBook({ projectId: project.id, title: "Book One" });
+          books = [book];
+        }
+        const chapters = await adapter.listChapters(book.id);
 
         autosave = createAutosave(adapter);
         autosave.onStatus((status) => {
