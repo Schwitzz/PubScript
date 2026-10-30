@@ -70,6 +70,7 @@ interface ProjectStore {
   chapters: Chapter[];
   activeChapterId: string | null;
   highlightedLine: number | null;
+  highlightSeq: number;
   docExternalRev: number;
   status: "idle" | "loading" | "ready";
   error: string | null;
@@ -204,6 +205,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
     chapters: [],
     activeChapterId: null,
     highlightedLine: null,
+    highlightSeq: 0,
     docExternalRev: 0,
     status: "idle",
     error: null,
@@ -538,7 +540,10 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
     },
 
     setHighlightedLine: (line) => {
-      set({ highlightedLine: line });
+      set((state) => ({
+        highlightedLine: line,
+        highlightSeq: state.highlightSeq + 1,
+      }));
     },
 
     applyLineEdit: async ({ chapterId, lineNumber, originalText, newText }) => {
@@ -591,18 +596,28 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
 
       const oldBlock = blocks[targetIndex]! as unknown as Record<string, unknown>;
       const oldFullText = extractBlockText(oldBlock);
-      const updatedLineText =
+      const updatedLineText = (
         originalText &&
         originalText.trim() &&
         oldFullText.includes(originalText.trim()) &&
         oldFullText.trim() !== originalText.trim()
           ? oldFullText.replace(originalText.trim(), newText)
-          : newText;
+          : newText
+      ).trim();
+
+      const safeType =
+        oldBlock.type === "heading" || oldBlock.type === "codeBlock"
+          ? (oldBlock.type as string)
+          : "paragraph";
 
       blocks[targetIndex] = {
-        ...blocks[targetIndex]!,
-        type: (oldBlock.type as string) || "paragraph",
-        content: [{ type: "text", text: updatedLineText }],
+        type: safeType,
+        ...(oldBlock.attrs && typeof oldBlock.attrs === "object"
+          ? { attrs: oldBlock.attrs as Record<string, unknown> }
+          : {}),
+        ...(updatedLineText
+          ? { content: [{ type: "text", text: updatedLineText }] }
+          : {}),
       };
 
       const nextDoc = {
@@ -622,6 +637,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
       set((state) => ({
         activeChapterId: targetChapter.id,
         highlightedLine: targetIndex + 1,
+        highlightSeq: state.highlightSeq + 1,
         docExternalRev: state.docExternalRev + 1,
         chapters: state.chapters.map((c) =>
           c.id === targetChapter.id ? { ...c, doc: nextDoc, rev: c.rev + 1 } : c,

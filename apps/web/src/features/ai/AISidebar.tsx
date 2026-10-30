@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { AIStore, AgentController, createIndexedDBPersistence } from "@pubscript/ai";
+import {
+  AIStore,
+  AgentController,
+  createIndexedDBPersistence,
+  createInMemoryPersistence,
+} from "@pubscript/ai";
 import {
   countTokens,
   type AIMessage,
@@ -366,7 +371,11 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
 
   useEffect(() => {
     if (!projectId) return undefined;
-    const store = new AIStore(projectId, createIndexedDBPersistence());
+    const persistence =
+      typeof indexedDB !== "undefined"
+        ? createIndexedDBPersistence()
+        : createInMemoryPersistence();
+    const store = new AIStore(projectId, persistence);
     setAiStore(store);
     return () => {
       void store.dispose();
@@ -440,7 +449,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
           lineNumber: adjusted.lineNumber,
           ...(adjusted.originalText ? { originalText: adjusted.originalText } : {}),
         };
-        if (aiStore && activeSessionId) {
+        if (aiStore && activeSessionId && typeof aiStore.updateSuggestion === "function") {
           void aiStore.updateSuggestion(activeSessionId, sg.id, {
             lineNumber: adjusted.lineNumber,
             ...(adjusted.originalText ? { originalText: adjusted.originalText } : {}),
@@ -461,7 +470,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
       chapterId: currentChapterId,
       lines: chapterLines,
     };
-  }, [chapterLines, activeChapter?.id, suggestions, aiStore, activeSessionId, highlightedLine, setHighlightedLine]);
+  }, [chapterLines, activeChapter?.id]);
 
   // Sidebar drag-resize handler with snap-to-default (370px)
   const handleStartResize = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -632,10 +641,12 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
   }, [reloadAll]);
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({
-      top: scrollRef.current.scrollHeight,
-      behavior: "smooth",
-    });
+    if (scrollRef.current && typeof scrollRef.current.scrollTo === "function") {
+      scrollRef.current.scrollTo({
+        top: scrollRef.current.scrollHeight,
+        behavior: "smooth",
+      });
+    }
   }, [messages, sending, thinkingStage]);
 
   const handleLoadReload = async () => {
@@ -894,6 +905,15 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
     const replacement = (draftEdits[sg.id] ?? sg.newText ?? sg.text).trim();
     if (!replacement) return;
 
+    // Remove the accepted suggestion from state and persistence first so line
+    // re-anchoring only runs on the remaining pending suggestions.
+    setSuggestions((prev) => prev.filter((item) => item.id !== sg.id));
+    if (typeof aiStore.deleteSuggestion === "function") {
+      await aiStore.deleteSuggestion(activeSessionId, sg.id);
+    } else {
+      await aiStore.resolveSuggestion(activeSessionId, sg.id, true);
+    }
+
     const applied = await applyLineEdit({
       ...(sg.chapterId ? { chapterId: sg.chapterId } : {}),
       ...(sg.lineNumber != null ? { lineNumber: sg.lineNumber } : {}),
@@ -901,7 +921,6 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
       newText: replacement,
     });
 
-    await aiStore.deleteSuggestion(activeSessionId, sg.id);
     const nextList = await aiStore.listSuggestions(activeSessionId);
     setSuggestions(nextList);
 
@@ -914,7 +933,12 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
 
   const handleDenySuggestion = async (sg: AISuggestion) => {
     if (!aiStore || !activeSessionId) return;
-    await aiStore.deleteSuggestion(activeSessionId, sg.id);
+    setSuggestions((prev) => prev.filter((item) => item.id !== sg.id));
+    if (typeof aiStore.deleteSuggestion === "function") {
+      await aiStore.deleteSuggestion(activeSessionId, sg.id);
+    } else {
+      await aiStore.resolveSuggestion(activeSessionId, sg.id, false);
+    }
     const nextList = await aiStore.listSuggestions(activeSessionId);
     setSuggestions(nextList);
     if (highlightedLine === sg.lineNumber) {
@@ -960,11 +984,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
 
   const handleHighlightLine = (lineNum: number | undefined) => {
     if (!lineNum) return;
-    if (highlightedLine === lineNum) {
-      setHighlightedLine(null);
-    } else {
-      setHighlightedLine(lineNum);
-    }
+    setHighlightedLine(lineNum);
   };
 
   const renderMessageWithLineLinks = (content: string) => {

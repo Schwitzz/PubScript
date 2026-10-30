@@ -3,6 +3,15 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
+  optimizeDeps: {
+    exclude: [
+      "@pubscript/core",
+      "@pubscript/ai",
+      "@pubscript/editor",
+      "@pubscript/ui",
+      "@pubscript/exporters",
+    ],
+  },
   server: {
     host: "0.0.0.0",
     port: 5173,

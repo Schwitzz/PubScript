@@ -80,6 +80,7 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
   const autosave = useProjectStore((s) => s.autosave);
   const entities = useProjectStore((s) => s.entities);
   const highlightedLine = useProjectStore((s) => s.highlightedLine);
+  const highlightSeq = useProjectStore((s) => s.highlightSeq);
   const docExternalRev = useProjectStore((s) => s.docExternalRev);
 
   const fontFamily = useSettings((st) => st.fontFamily);
@@ -134,32 +135,29 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
   // Sync content when the active chapter changes or when an AI suggestion edit is applied.
   useEffect(() => {
     if (!editor || !chapter) return;
-    editor.commands.setContent(chapter.doc, { emitUpdate: false });
-    editor.commands.focus();
+    try {
+      editor.commands.setContent(chapter.doc, { emitUpdate: false });
+    } catch {
+      /* ignore invalid intermediate content */
+    }
   }, [editor, chapter?.id, docExternalRev]);
 
-  // Highlight a specific 1-based line block in the editor when an AI suggestion targets it.
+  // Scroll the highlighted 1-based line block into view when an AI suggestion targets it.
+  // Visual highlighting uses CSS `:nth-child(N)` via `data-highlight-line` on `.ps-editor`
+  // so ProseMirror's internal DOMObserver never strips the highlight class.
   useEffect(() => {
     const editorDom = editorDomRef.current;
-    if (!editorDom) return undefined;
+    if (!editorDom || highlightedLine == null || highlightedLine < 1) return undefined;
     const pmRoot = editorDom.querySelector(".ProseMirror");
     if (!pmRoot) return undefined;
 
     const children = Array.from(pmRoot.children) as HTMLElement[];
-    children.forEach((el) => el.classList.remove("ps-ai-line-highlight"));
-
-    if (highlightedLine != null && highlightedLine >= 1 && highlightedLine <= children.length) {
-      const targetEl = children[highlightedLine - 1];
-      if (targetEl) {
-        targetEl.classList.add("ps-ai-line-highlight");
-        targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
-      }
+    const targetEl = children[highlightedLine - 1];
+    if (targetEl && typeof targetEl.scrollIntoView === "function") {
+      targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
     }
-
-    return () => {
-      children.forEach((el) => el.classList.remove("ps-ai-line-highlight"));
-    };
-  }, [highlightedLine, docExternalRev, chapter?.id]);
+    return undefined;
+  }, [editor, highlightedLine, highlightSeq, docExternalRev, chapter?.id]);
 
   // Focus mode: dim every top-level block in .ProseMirror except the one
   // containing the active cursor selection.
@@ -859,7 +857,28 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
           className={`ps-editor-scroll${focusMode ? " ps-editor-focus" : ""}${showLineNumbers || highlightedLine != null ? " ps-editor-linenumbers" : ""}${firstLineIndent ? " ps-editor-indent" : ""}`}
         >
           <div className="ps-editor-writing">
-            <div className="ps-editor" ref={editorDomRef}>
+            {highlightedLine != null && highlightedLine >= 1 && (
+              <style>{`
+                .ps-editor[data-highlight-line="${highlightedLine}"] .ProseMirror > *:nth-child(${highlightedLine}) {
+                  background: color-mix(in srgb, var(--ps-accent) 24%, transparent) !important;
+                  outline: 2px solid var(--ps-accent) !important;
+                  outline-offset: 4px !important;
+                  border-radius: 6px !important;
+                  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ps-accent) 14%, transparent) !important;
+                  transition: background 0.18s ease, outline 0.18s ease;
+                }
+                .ps-editor-linenumbers .ps-editor[data-highlight-line="${highlightedLine}"] .ProseMirror > *:nth-child(${highlightedLine})::before {
+                  color: var(--ps-accent) !important;
+                  font-weight: 800 !important;
+                  opacity: 1 !important;
+                }
+              `}</style>
+            )}
+            <div
+              className="ps-editor"
+              ref={editorDomRef}
+              data-highlight-line={highlightedLine ?? undefined}
+            >
               <EditorContent editor={editor} />
               <MentionPopover
                 entities={entities}
