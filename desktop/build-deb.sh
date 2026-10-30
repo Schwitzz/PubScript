@@ -89,6 +89,7 @@ copyPkg("better-sqlite3", serverDir);
 copyPkg("argon2", serverDir);
 NODE_EOF
 
+cp -a server/src/migrations "$STAGE_DIR/opt/pubscript/server/dist/migrations"
 cp -a apps/web/dist "$STAGE_DIR/opt/pubscript/apps/web/dist"
 
 echo "==> [4/6] Compiling native GTK3 + WebKit2GTK desktop binary (/usr/bin/pubscript)..."
