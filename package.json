@@ -14,7 +14,8 @@
     "test": "pnpm -r run test",
     "lint": "pnpm -r run lint",
     "typecheck": "pnpm -r run typecheck",
-    "contract": "pnpm --filter @pubscript/core run contract"
+    "contract": "pnpm --filter @pubscript/core run contract",
+    "package:deb": "bash desktop/build-deb.sh"
   },
   "devDependencies": {
     "@eslint/js": "^9.17.0",

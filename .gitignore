@@ -21,6 +21,7 @@ data/
 
 # Tauri / desktop
 desktop/target/
+*.deb
 
 # Logs
 *.log

@@ -910,6 +910,32 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
     setFocusedIndex(0);
   };
 
+  const advanceAndHighlightNext = (
+    removedId: string,
+    updatedAll: AISuggestion[],
+  ) => {
+    const prevIdx = pendingSuggestions.findIndex((item) => item.id === removedId);
+    const nextPending = updatedAll.filter((item) => item.status === "pending");
+    if (nextPending.length === 0) {
+      setFocusedIndex(0);
+      setHighlightedLine(null);
+      setHighlightedText(null);
+      return;
+    }
+    const nextIdx = Math.min(
+      prevIdx >= 0 ? prevIdx : focusedIndex,
+      nextPending.length - 1,
+    );
+    const nextSg = nextPending[nextIdx]!;
+    setFocusedIndex(nextIdx);
+    if (nextSg.originalText) {
+      setHighlightedText(nextSg.originalText);
+    }
+    if (nextSg.lineNumber != null) {
+      setHighlightedLine(nextSg.lineNumber);
+    }
+  };
+
   const handleAcceptSuggestion = async (sg: AISuggestion) => {
     if (!aiStore || !activeSessionId) return;
     const replacement = (draftEdits[sg.id] ?? sg.newText ?? sg.text).trim();
@@ -950,6 +976,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
 
     const nextList = await aiStore.listSuggestions(activeSessionId);
     setSuggestions(nextList);
+    advanceAndHighlightNext(sg.id, nextList);
 
     if (applied) {
       toast.success(`Accepted granular edit: "${replacement.slice(0, 36)}${replacement.length > 36 ? "…" : ""}"`);
@@ -968,10 +995,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
     }
     const nextList = await aiStore.listSuggestions(activeSessionId);
     setSuggestions(nextList);
-    if (highlightedText === sg.originalText || highlightedLine === sg.lineNumber) {
-      setHighlightedLine(null);
-      setHighlightedText(null);
-    }
+    advanceAndHighlightNext(sg.id, nextList);
     toast.info(`Denied suggestion: ${sg.title}`);
   };
 
@@ -995,7 +1019,19 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
       status: "draft",
     });
     setNotes(await aiStore.listNotes(activeSessionId));
-    toast.success(`Copied "${sg.title}" to Notes`);
+
+    // Remove the suggestion from the inline edits list and advance to the next suggestion
+    setSuggestions((prev) => prev.filter((item) => item.id !== sg.id));
+    if (typeof aiStore.deleteSuggestion === "function") {
+      await aiStore.deleteSuggestion(activeSessionId, sg.id);
+    } else {
+      await aiStore.resolveSuggestion(activeSessionId, sg.id, false);
+    }
+    const nextList = await aiStore.listSuggestions(activeSessionId);
+    setSuggestions(nextList);
+    advanceAndHighlightNext(sg.id, nextList);
+
+    toast.success(`Moved "${sg.title}" to Notes`);
   };
 
   const handleAddNote = async () => {
