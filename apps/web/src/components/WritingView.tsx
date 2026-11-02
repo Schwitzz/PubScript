@@ -76,6 +76,7 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
   const renameChapter = useProjectStore((s) => s.renameChapter);
   const deleteChapter = useProjectStore((s) => s.deleteChapter);
   const scheduleSave = useProjectStore((s) => s.scheduleSave);
+  const saveChapterNow = useProjectStore((s) => s.saveChapterNow);
   const flushAutosave = useProjectStore((s) => s.flushAutosave);
   const autosave = useProjectStore((s) => s.autosave);
   const entities = useProjectStore((s) => s.entities);
@@ -84,6 +85,7 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
   const highlightSeq = useProjectStore((s) => s.highlightSeq);
   const docExternalRev = useProjectStore((s) => s.docExternalRev);
 
+  const autoSave = useSettings((st) => st.autoSave);
   const fontFamily = useSettings((st) => st.fontFamily);
   const fontSize = useSettings((st) => st.fontSize);
   const leading = useSettings((st) => st.leading);
@@ -93,7 +95,10 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
   const setSettings = useSettings((st) => st.set);
 
   const [firstLineIndent, setFirstLineIndent] = useState(false);
-  const [showContextRail, setShowContextRail] = useState(true);
+  const [showContextRail, setShowContextRail] = useState(false);
+  const [formattingOpen, setFormattingOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth > 768 : true,
+  );
   const [renamingChapter, setRenamingChapter] = useState(false);
   const [chapterTitleDraft, setChapterTitleDraft] = useState("");
   const [resolvedDomChildIdx, setResolvedDomChildIdx] = useState<number | null>(null);
@@ -253,19 +258,22 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
     return clearCustomHighlight;
   }, [editor, highlightedText, highlightedLine, highlightSeq, docExternalRev, chapter?.id]);
 
-  // Keyboard shortcut: F2 toggles focus mode.
+  // Keyboard shortcuts: F2 toggles focus mode; Ctrl+S / Cmd+S saves chapter immediately.
   useEffect(() => {
-    const dom = editorDomRef.current;
-    if (!dom) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "F2") {
         e.preventDefault();
         setSettings({ focusMode: !focusMode });
+      } else if ((e.metaKey || e.ctrlKey) && typeof e.key === "string" && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void saveChapterNow().then(() => {
+          toast.success("Chapter saved");
+        });
       }
     };
-    dom.addEventListener("keydown", onKey);
-    return () => dom.removeEventListener("keydown", onKey);
-  }, [focusMode, setSettings]);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [focusMode, setSettings, saveChapterNow]);
 
   // Flush pending edits when the user closes or navigates away.
   useEffect(() => {
@@ -421,12 +429,41 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
               </svg>
             </button>
           )}
+          <button
+            type="button"
+            className={`ps-tool-icon${!autoSave && autosave.dirty ? " is-active" : ""}`}
+            title="Save Chapter Now (Ctrl+S)"
+            aria-label="Save Chapter Now"
+            onClick={() => {
+              void saveChapterNow().then(() => {
+                toast.success("Chapter saved");
+              });
+            }}
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <path d="M3 2.5h8.2L13.5 4.8v8.2a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5z" strokeLinejoin="round" />
+              <path d="M5 2.5v3.5h5V2.5M4.5 13.5V9h7v4.5" strokeLinejoin="round" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={`ps-tool-icon ps-formatting-toggle-btn${formattingOpen ? " is-active" : ""}`}
+            title={formattingOpen ? "Minimize Formatting Tools" : "Show Formatting Tools"}
+            aria-label="Toggle Formatting Tools"
+            aria-expanded={formattingOpen}
+            onClick={() => setFormattingOpen((o) => !o)}
+          >
+            <span style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: "-0.02em" }}>
+              Aa {formattingOpen ? "▴" : "▾"}
+            </span>
+          </button>
         </div>
 
-        <span className="ps-toolbar-sep" />
+        <div className={`ps-toolbar-collapsible${formattingOpen ? " is-open" : " is-minimized"}`}>
+          <span className="ps-toolbar-sep" />
 
-        {/* History: Undo / Redo */}
-        <div className="ps-toolbar-group">
+          {/* History: Undo / Redo */}
+          <div className="ps-toolbar-group">
           <button
             type="button"
             className="ps-tool-icon"
@@ -861,17 +898,22 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
               <path d="M3 10l2.5-6L8 10M3.8 8.2h3.4M9.5 10.5l2 2 3-3.5" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </button>
+        </div>
+        </div>
 
+        <div className="ps-toolbar-group" style={{ marginLeft: "auto" }}>
           <button
             type="button"
             className={`ps-tool-icon${showContextRail ? " is-active" : ""}`}
-            title="Toggle Story Context Rail"
+            title="Toggle Story Context Rail (Info)"
             aria-label="Toggle Story Context Rail"
+            aria-pressed={showContextRail}
             onClick={() => setShowContextRail((r) => !r)}
           >
             <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
-              <line x1="10" y1="2.5" x2="10" y2="13.5" />
+              <circle cx="8" cy="8" r="6" />
+              <line x1="8" y1="7.2" x2="8" y2="11.2" strokeLinecap="round" />
+              <circle cx="8" cy="4.8" r="0.85" fill="currentColor" stroke="none" />
             </svg>
           </button>
         </div>
@@ -879,9 +921,16 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
         <div
           className="ps-autosave-indicator"
           data-status={autosave.saving ? "saving" : autosave.dirty ? "dirty" : "saved"}
+          onClick={() => {
+            if (!autoSave && autosave.dirty) {
+              void saveChapterNow().then(() => toast.success("Chapter saved"));
+            }
+          }}
+          style={!autoSave && autosave.dirty ? { cursor: "pointer" } : undefined}
+          title={!autoSave ? "Click to save manually (Ctrl+S)" : undefined}
         >
           <span className="ps-autosave-dot" />
-          <span>{autosaveLabel(autosave)}</span>
+          <span>{!autoSave && autosave.dirty ? "Unsaved · Click to save" : autosaveLabel(autosave)}</span>
         </div>
       </div>
 
@@ -924,11 +973,18 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
         </div>
 
         {showContextRail && (
-          <ContextRail
-            chapter={chapter}
-            entities={entities}
-            onOpenEntity={(id) => navigate(`/characters?entity=${encodeURIComponent(id)}`)}
-          />
+          <>
+            <div
+              className="ps-mobile-rail-backdrop"
+              onClick={() => setShowContextRail(false)}
+              aria-hidden="true"
+            />
+            <ContextRail
+              chapter={chapter}
+              entities={entities}
+              onOpenEntity={(id) => navigate(`/characters?entity=${encodeURIComponent(id)}`)}
+            />
+          </>
         )}
 
         {check.open && (

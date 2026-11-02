@@ -48,6 +48,17 @@
   gap: 2px;
 }
 
+.ps-toolbar-collapsible.is-open {
+  display: contents;
+}
+.ps-toolbar-collapsible.is-minimized {
+  display: none !important;
+}
+.ps-formatting-toggle-btn {
+  width: auto !important;
+  padding: 0 8px !important;
+}
+
 .ps-toolbar-sep {
   width: 1px;
   height: 20px;
@@ -316,4 +327,37 @@
   text-decoration: underline wavy var(--ps-accent, #7c8bf5);
   text-decoration-thickness: 1.5px;
   text-underline-offset: 3px;
+}
+
+/* Mobile-fixed writing pane for standard phone screens (Issue #1) */
+@media (max-width: 768px) {
+  .ps-writing-slot,
+  .ps-writing,
+  .ps-writing-body {
+    width: 100vw;
+    max-width: 100vw;
+    overflow-x: hidden;
+  }
+  .ps-editor-scroll {
+    padding: 14px 16px 68px !important;
+    width: 100% !important;
+    max-width: 100vw !important;
+    overflow-x: hidden !important;
+    box-sizing: border-box;
+  }
+  .ps-editor-writing {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+  }
+  .ps-editor .ProseMirror {
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+  .ps-writing-status {
+    padding: 6px 12px 50px;
+    font-size: 11px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
 }

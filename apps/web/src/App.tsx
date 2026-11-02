@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Routes, Route } from "react-router-dom";
+import { Routes, Route, useLocation } from "react-router-dom";
 import { Sidebar, Topbar, CommandPalette, SplashScreen } from "./components/index.js";
 import { AuthGate } from "./components/AuthGate.js";
 import { ExportDialog } from "./features/export/ExportDialog.js";
@@ -29,12 +29,49 @@ const NAV = [
 ];
 
 export default function App() {
+  const location = useLocation();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    const cookieMobile =
+      typeof document !== "undefined" && document.cookie.includes("ps_client_device=mobile");
+    const uaMobile =
+      typeof navigator !== "undefined" &&
+      /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(
+        navigator.userAgent,
+      );
+    return cookieMobile || uaMobile || window.innerWidth <= 768;
+  });
+
   const navCollapsed = useSettings((s) => s.navCollapsed);
   const aiSidebarOpen = useSettings((s) => s.aiSidebarOpen);
   const focusMode = useSettings((s) => s.focusMode);
+  const setSettings = useSettings((s) => s.set);
+
+  // Detect mobile viewport changes + server ps_client_device cookie
+  useEffect(() => {
+    const updateMobile = () => {
+      const cookieMobile =
+        typeof document !== "undefined" && document.cookie.includes("ps_client_device=mobile");
+      const uaMobile =
+        typeof navigator !== "undefined" &&
+        /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(
+          navigator.userAgent,
+        );
+      setIsMobile(cookieMobile || uaMobile || window.innerWidth <= 768);
+    };
+    updateMobile();
+    window.addEventListener("resize", updateMobile);
+    return () => window.removeEventListener("resize", updateMobile);
+  }, []);
+
+  // Automatically close the mobile navigation drawer when navigating to a route
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [location.pathname]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -49,13 +86,24 @@ export default function App() {
 
   return (
     <AuthGate>
-      <div className={`ps-app${navCollapsed ? " is-nav-collapsed" : ""}${aiSidebarOpen ? " is-ai-open" : ""}${focusMode ? " is-focus-mode" : ""}`}>
+      <div
+        className={`ps-app${navCollapsed ? " is-nav-collapsed" : ""}${aiSidebarOpen ? " is-ai-open" : ""}${focusMode ? " is-focus-mode" : ""}${isMobile ? " is-mobile" : ""}${mobileNavOpen ? " is-mobile-nav-open" : ""}`}
+        data-mobile={isMobile ? "true" : "false"}
+      >
         <SplashScreen />
+        {mobileNavOpen && (
+          <div
+            className="ps-mobile-nav-backdrop"
+            onClick={() => setMobileNavOpen(false)}
+            aria-hidden="true"
+          />
+        )}
         <Sidebar nav={NAV} />
         <Topbar
           onOpenPalette={() => setPaletteOpen(true)}
           onOpenExport={() => setExportOpen(true)}
           onOpenImport={() => setImportOpen(true)}
+          onToggleMobileNav={() => setMobileNavOpen((o) => !o)}
         />
         <div className="ps-workspace-row">
           <main className="ps-main">
@@ -72,8 +120,31 @@ export default function App() {
               <Route path="*" element={<Write />} />
             </Routes>
           </main>
-          {aiSidebarOpen && <AISidebar />}
+          {aiSidebarOpen && (
+            <>
+              <div
+                className="ps-mobile-ai-backdrop"
+                onClick={() => setSettings({ aiSidebarOpen: false })}
+                aria-hidden="true"
+              />
+              <AISidebar />
+            </>
+          )}
         </div>
+
+        {/* Dedicated bottom-of-screen AI home bar for mobile devices */}
+        {isMobile && !aiSidebarOpen && (
+          <div className="ps-mobile-ai-bar">
+            <button
+              type="button"
+              className="ps-mobile-ai-bar-btn"
+              onClick={() => setSettings({ aiSidebarOpen: true })}
+            >
+              <span>✨ AI Studio · Chat, Inline Edits &amp; Notes</span>
+              <span style={{ fontSize: 11, opacity: 0.85 }}>▲ Open</span>
+            </button>
+          </div>
+        )}
 
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} nav={NAV} />
         <ImportDialog open={importOpen} onClose={() => setImportOpen(false)} />

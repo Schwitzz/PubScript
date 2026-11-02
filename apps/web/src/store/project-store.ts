@@ -132,6 +132,8 @@ interface ProjectStore {
   deleteChapter: (id: string) => Promise<void>;
   /** Queue a debounced save of a chapter document. */
   scheduleSave: (ref: DocumentRef) => void;
+  /** Manually save the active (or specified) chapter immediately (used when autosave is off or on Ctrl+S). */
+  saveChapterNow: (chapterId?: string) => Promise<void>;
   /** Flush any pending save immediately (beforeunload / chapter switch). */
   flushAutosave: () => void;
   /** Highlight a 1-based line number on the writing surface (or null to clear). */
@@ -831,6 +833,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
 
     scheduleSave: (ref) => {
       lastScheduledChapterId = ref.id;
+      const autoSaveEnabled = useSettings.getState().autoSave;
       // Keep the in-memory chapter doc updated so switching tabs or counting words stays live.
       set((state) => {
         const nextChapters = state.chapters.map((c) =>
@@ -846,11 +849,70 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
               },
             }
           : state.projectStats;
-        return { chapters: nextChapters, projectStats: nextStats };
+        return {
+          chapters: nextChapters,
+          projectStats: nextStats,
+          ...(!autoSaveEnabled
+            ? {
+                autosave: {
+                  ...state.autosave,
+                  dirty: true,
+                  saving: false,
+                  status: "unsaved" as const,
+                },
+              }
+            : {}),
+        };
       });
-      if (autosave) {
+      if (autoSaveEnabled && autosave) {
         autosave.save(ref);
       }
+    },
+
+    saveChapterNow: async (chapterId) => {
+      const st = get();
+      const adapter = st.adapter ?? storageLocal;
+      if (!st.project) return;
+      const targetId = chapterId ?? st.activeChapterId;
+      const targetCh = st.chapters.find((c) => c.id === targetId) ?? st.chapters[0];
+      if (!targetCh) return;
+
+      set({
+        autosave: {
+          ...st.autosave,
+          dirty: true,
+          saving: true,
+          status: "saving",
+        },
+      });
+
+      if (autosave) {
+        await autosave.flush();
+      }
+      await adapter.saveDocument({
+        id: targetCh.id,
+        projectId: st.project.id,
+        bookId: targetCh.bookId,
+        title: targetCh.title,
+        doc: targetCh.doc,
+        rev: targetCh.rev,
+      });
+      const { nextMap, nextRev } = recordChapterRevision(
+        st.project.id,
+        st.revisionsByChapter,
+        targetCh,
+        "Manual save",
+      );
+      set({
+        revisionsByChapter: nextMap,
+        chapters: st.chapters.map((c) => (c.id === targetCh.id ? { ...c, rev: nextRev } : c)),
+        autosave: {
+          dirty: false,
+          saving: false,
+          lastSavedAt: new Date().toISOString(),
+          status: "saved",
+        },
+      });
     },
 
     flushAutosave: () => {

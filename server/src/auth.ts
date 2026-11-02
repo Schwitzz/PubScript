@@ -198,10 +198,16 @@ export function registerAuthRoutes(app: FastifyInstance): void {
     const count = (
       app.db.prepare("SELECT COUNT(*) AS n FROM users").get() as { n: number }
     ).n;
+    const ua = String(req.headers["user-agent"] ?? "");
+    const chMobile = String(req.headers["sec-ch-ua-mobile"] ?? "");
+    const isMobileClient =
+      chMobile === "?1" ||
+      /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua);
     return {
       initialized: count > 0,
       authenticated: Boolean(req.user),
       user: req.user ?? null,
+      isMobileClient,
     };
   });
 

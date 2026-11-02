@@ -3,7 +3,7 @@ import { useLocation, NavLink, useNavigate } from "react-router-dom";
 import { useSettings } from "../store/settings.js";
 import { useProjectStore } from "../store/project-store.js";
 import { useAuth } from "./AuthGate.js";
-import { Badge } from "@pubscript/ui";
+import { Badge, toast } from "@pubscript/ui";
 import type { Entity } from "@pubscript/core";
 
 const TITLES: Record<string, string> = {
@@ -22,6 +22,7 @@ export interface TopbarProps {
   onOpenPalette?: () => void;
   onOpenExport: () => void;
   onOpenImport?: () => void;
+  onToggleMobileNav?: () => void;
 }
 
 function entityName(e: Entity): string {
@@ -29,7 +30,7 @@ function entityName(e: Entity): string {
   return (e.body || "Untitled note").slice(0, 48);
 }
 
-export function Topbar({ onOpenExport, onOpenImport }: TopbarProps) {
+export function Topbar({ onOpenExport, onOpenImport, onToggleMobileNav }: TopbarProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
@@ -41,6 +42,8 @@ export function Topbar({ onOpenExport, onOpenImport }: TopbarProps) {
   const selectChapter = useProjectStore((s) => s.selectChapter);
   const entities = useProjectStore((s) => s.entities);
   const plotBeats = useProjectStore((s) => s.plotBeats);
+  const autosave = useProjectStore((s) => s.autosave);
+  const saveChapterNow = useProjectStore((s) => s.saveChapterNow);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
@@ -109,13 +112,64 @@ export function Topbar({ onOpenExport, onOpenImport }: TopbarProps) {
     return items.slice(0, 10);
   }, [searchQuery, chapters, entities, plotBeats, selectChapter, navigate]);
 
+  const handleManualSave = async () => {
+    await saveChapterNow();
+    toast.success("Chapter saved");
+  };
+
   return (
     <header className="ps-topbar">
+      {onToggleMobileNav && (
+        <button
+          type="button"
+          className="ps-icon-btn ps-mobile-nav-btn"
+          onClick={onToggleMobileNav}
+          aria-label="Toggle Navigation Menu"
+          title="Navigation Menu"
+        >
+          <svg viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <line x1="2.5" y1="4.5" x2="15.5" y2="4.5" strokeLinecap="round" />
+            <line x1="2.5" y1="9" x2="15.5" y2="9" strokeLinecap="round" />
+            <line x1="2.5" y1="13.5" x2="15.5" y2="13.5" strokeLinecap="round" />
+          </svg>
+        </button>
+      )}
+
       <h1 style={{ margin: 0, fontSize: 15, fontWeight: 600, display: "inline-flex", verticalAlign: "middle" }}>
         {title}
       </h1>
 
-      {autoSave && <Badge variant="success">✓ autosave on</Badge>}
+      {autoSave ? (
+        <Badge variant="success">✓ autosave on</Badge>
+      ) : (
+        <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <button
+            type="button"
+            className={`ps-nav-item${autosave.dirty ? " is-active" : ""}`}
+            onClick={() => void handleManualSave()}
+            disabled={autosave.saving}
+            style={{
+              width: "auto",
+              padding: "4px 10px",
+              fontSize: 12.5,
+              fontWeight: 600,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 5,
+            }}
+            title="Manual Save (Ctrl+S)"
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6">
+              <path d="M3 2.5h8.2L13.5 4.8v8.2a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5z" strokeLinejoin="round" />
+              <path d="M5 2.5v3.5h5V2.5M4.5 13.5V9h7v4.5" strokeLinejoin="round" />
+            </svg>
+            <span>{autosave.saving ? "Saving…" : autosave.dirty ? "Save *" : "Save"}</span>
+          </button>
+          <Badge variant={autosave.dirty ? "warning" : "neutral"}>
+            {autosave.dirty ? "unsaved" : "saved"}
+          </Badge>
+        </div>
+      )}
 
       <div style={{ flex: 1 }} />
 
@@ -180,22 +234,29 @@ export function Topbar({ onOpenExport, onOpenImport }: TopbarProps) {
       {onOpenImport && (
         <button
           type="button"
-          className="ps-nav-item"
+          className="ps-icon-btn"
           onClick={onOpenImport}
-          style={{ width: "auto", padding: "6px 10px" }}
+          aria-label="Import manuscript"
           title="Import manuscript (.docx, .odt, .epub, .md, .txt, .html, .rtf, .json)"
         >
-          <span>Import</span>
+          <svg viewBox="0 0 18 18" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.65">
+            <path d="M9 2.5v8.5M5.8 7.8L9 11l3.2-3.2" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M3 11.5v2.2a1.3 1.3 0 0 0 1.3 1.3h9.4a1.3 1.3 0 0 0 1.3-1.3v-2.2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
         </button>
       )}
 
       <button
         type="button"
-        className="ps-nav-item"
+        className="ps-icon-btn"
         onClick={onOpenExport}
-        style={{ width: "auto", padding: "6px 10px" }}
+        aria-label="Export manuscript"
+        title="Export manuscript (.epub, .docx, .odt, .pdf, .html, .md)"
       >
-        <span>Export</span>
+        <svg viewBox="0 0 18 18" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.65">
+          <path d="M9 11V2.5M5.8 5.7L9 2.5l3.2 3.2" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M3 11.5v2.2a1.3 1.3 0 0 0 1.3 1.3h9.4a1.3 1.3 0 0 0 1.3-1.3v-2.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
       </button>
 
       <NavLink to="/settings" className="ps-icon-btn" style={{ fontSize: 18 }} aria-label="Settings" title="Settings">

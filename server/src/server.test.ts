@@ -117,7 +117,16 @@ describe("admin endpoints", () => {
         initialized: false,
         authenticated: false,
         user: null,
+        isMobileClient: false,
       });
+
+      const mobileStatus = await app.inject({
+        method: "GET",
+        url: "/api/auth/status",
+        headers: { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148" },
+      });
+      expect(mobileStatus.headers["x-pubscript-client"]).toBe("mobile");
+      expect((mobileStatus.json() as { isMobileClient: boolean }).isMobileClient).toBe(true);
 
       const setupRes = await app.inject({
         method: "POST",
