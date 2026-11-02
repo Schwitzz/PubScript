@@ -605,8 +605,9 @@ export async function buildApp() {
   const webRoot =
     process.env.PUBSCRIPT_WEB_DIST || resolve(here, "../../apps/web/dist");
   if (existsSync(webRoot) && existsSync(resolve(webRoot, "index.html"))) {
+    const resolvedWebRoot = resolve(webRoot);
     await app.register(fastifyStatic, {
-      root: webRoot,
+      root: resolvedWebRoot,
       prefix: "/",
       wildcard: false,
     });
@@ -616,6 +617,20 @@ export async function buildApp() {
         !req.url.startsWith("/api/") &&
         !req.url.startsWith("/ws")
       ) {
+        const cleanPath = decodeURIComponent((req.url.split("?")[0] ?? "/").replace(/^\/+/, ""));
+        if (cleanPath && !cleanPath.includes("..")) {
+          const candidate = resolve(resolvedWebRoot, cleanPath);
+          if (
+            candidate.startsWith(resolvedWebRoot) &&
+            existsSync(candidate) &&
+            statSync(candidate).isFile()
+          ) {
+            return reply.sendFile(cleanPath);
+          }
+        }
+        if (cleanPath.startsWith("assets/")) {
+          return reply.code(404).send({ error: "asset_not_found" });
+        }
         return reply.sendFile("index.html");
       }
       return reply.code(404).send({ error: "not_found" });
