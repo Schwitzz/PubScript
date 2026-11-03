@@ -12,6 +12,7 @@ export interface NavItem {
 
 export interface SidebarProps {
   nav: NavItem[];
+  isMobile?: boolean;
 }
 
 /** A minimal view of a chapter document for word counting. */
@@ -48,7 +49,7 @@ function formatRevTime(iso: string): string {
   }
 }
 
-export function Sidebar({ nav }: SidebarProps) {
+export function Sidebar({ nav, isMobile = false }: SidebarProps) {
   const navigate = useNavigate();
   const projects = useProjectStore((s) => s.projects);
   const project = useProjectStore((s) => s.project);
@@ -60,6 +61,9 @@ export function Sidebar({ nav }: SidebarProps) {
   const navCollapsed = useSettings((s) => s.navCollapsed);
   const autoSave = useSettings((s) => s.autoSave);
   const setSettings = useSettings((s) => s.set);
+
+  // On mobile devices (Issue #8), the left sidebar is always icons-only.
+  const collapsed = isMobile || navCollapsed;
 
   const title = project?.title ?? "Untitled project";
   const wordCount = totalWords(chapters);
@@ -87,7 +91,7 @@ export function Sidebar({ nav }: SidebarProps) {
   };
 
   return (
-    <aside className={`ps-sidebar${navCollapsed ? " is-collapsed" : ""}`}>
+    <aside className={`ps-sidebar${collapsed ? " is-collapsed" : ""}`}>
       <div className="ps-sidebar-header">
         <div
           className="ps-logo"
@@ -101,20 +105,22 @@ export function Sidebar({ nav }: SidebarProps) {
             className="ps-sidebar-logo-only"
           />
         </div>
-        <button
-          type="button"
-          className="ps-sidebar-toggle"
-          title={navCollapsed ? "Expand navigation sidebar" : "Collapse navigation sidebar (icons only)"}
-          aria-label={navCollapsed ? "Expand navigation sidebar" : "Collapse navigation sidebar"}
-          aria-expanded={!navCollapsed}
-          onClick={() => setSettings({ navCollapsed: !navCollapsed })}
-        >
-          {navCollapsed ? "»" : "«"}
-        </button>
+        {!isMobile && (
+          <button
+            type="button"
+            className="ps-sidebar-toggle"
+            title={collapsed ? "Expand navigation sidebar" : "Collapse navigation sidebar (icons only)"}
+            aria-label={collapsed ? "Expand navigation sidebar" : "Collapse navigation sidebar"}
+            aria-expanded={!collapsed}
+            onClick={() => setSettings({ navCollapsed: !navCollapsed })}
+          >
+            {collapsed ? "»" : "«"}
+          </button>
+        )}
       </div>
 
-      {!navCollapsed && <div className="ps-nav-section-title">Project</div>}
-      {navCollapsed ? (
+      {!collapsed && <div className="ps-nav-section-title">Project</div>}
+      {collapsed ? (
         <label
           className="ps-nav-item ps-project-switcher-collapsed"
           title={`Select Project — Current: ${title} (${chapters.length} chapters · ${wordCount.toLocaleString()} words)`}
@@ -156,7 +162,7 @@ export function Sidebar({ nav }: SidebarProps) {
         </div>
       )}
 
-      {!navCollapsed && (
+      {!collapsed && (
         <div className="ps-nav-section-title" style={{ marginTop: 12 }}>
           Navigate
         </div>
@@ -171,12 +177,12 @@ export function Sidebar({ nav }: SidebarProps) {
             className={({ isActive }) => `ps-nav-item${isActive ? " is-active" : ""}`}
           >
             <span className="ps-nav-icon">{item.icon}</span>
-            {!navCollapsed && <span className="ps-nav-label">{item.label}</span>}
+            {!collapsed && <span className="ps-nav-label">{item.label}</span>}
           </NavLink>
         ))}
       </nav>
 
-      {!navCollapsed && autoSave && activeChapter && (
+      {!collapsed && autoSave && activeChapter && (
         <div className="ps-sidebar-revisions">
           <div className="ps-nav-section-title" style={{ marginTop: 14, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <span>Autosave Revisions</span>

@@ -117,8 +117,14 @@ function parseSuggestionBlocks(
     s.replace(/[\u201C\u201D]/g, '"').replace(/[\u2018\u2019]/g, "'").toLowerCase();
 
   const addParsed = (rawOrig: string, newText: string, title?: string, summary?: string) => {
-    const cleanOrig = rawOrig.replace(/^["“'`*]+|["”'`*]+$/g, "").trim();
-    const cleanNew = newText.replace(/^["“'`*]+|["”'`*]+$/g, "").trim();
+    const cleanOrig = rawOrig
+      .replace(/^\s*\[?\s*line\s+\d+\s*\]?\s*[:\-–—]?\s*/i, "")
+      .replace(/^["“'`*]+|["”'`*]+$/g, "")
+      .trim();
+    const cleanNew = newText
+      .replace(/^\s*\[?\s*line\s+\d+\s*\]?\s*[:\-–—]?\s*/i, "")
+      .replace(/^["“'`*]+|["”'`*]+$/g, "")
+      .trim();
     if (!cleanOrig || !cleanNew || cleanOrig === cleanNew) return;
     if (parsed.some((p) => norm(p.originalText) === norm(cleanOrig))) return;
 
@@ -854,10 +860,17 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
           // Fallback to Host Server AI Proxy (/api/ai/chat) so providers running on
           // the Host Machine (e.g. Ollama/llama.cpp on localhost) work from remote
           // browsers and mobile devices without CORS or localhost errors.
+          const authToken =
+            typeof localStorage !== "undefined"
+              ? localStorage.getItem("pubscript.auth.token")
+              : null;
           const proxyRes = await fetch("/api/ai/chat", {
             method: "POST",
             credentials: "include",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+            },
             body: JSON.stringify({
               kind: activeProvider.kind,
               baseUrl: activeProvider.baseUrl,

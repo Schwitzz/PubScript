@@ -38,16 +38,27 @@ export function Topbar({ onOpenExport, onOpenImport, onToggleMobileNav }: Topbar
   const aiSidebarOpen = useSettings((s) => s.aiSidebarOpen);
   const setSettings = useSettings((s) => s.set);
 
+  const project = useProjectStore((s) => s.project);
   const chapters = useProjectStore((s) => s.chapters);
+  const activeChapterId = useProjectStore((s) => s.activeChapterId);
   const selectChapter = useProjectStore((s) => s.selectChapter);
   const entities = useProjectStore((s) => s.entities);
   const plotBeats = useProjectStore((s) => s.plotBeats);
   const autosave = useProjectStore((s) => s.autosave);
   const saveChapterNow = useProjectStore((s) => s.saveChapterNow);
+  const saveChapterAs = useProjectStore((s) => s.saveChapterAs);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
+  const [saveAsOpen, setSaveAsOpen] = useState(false);
+  const [saveAsMode, setSaveAsMode] = useState<"chapter" | "project" | "file">("chapter");
+  const [saveAsTitle, setSaveAsTitle] = useState("");
   const searchWrapRef = useRef<HTMLDivElement>(null);
+
+  const activeChapter = useMemo(
+    () => chapters.find((c) => c.id === activeChapterId) ?? chapters[0] ?? null,
+    [chapters, activeChapterId],
+  );
 
   const title = TITLES[location.pathname] ?? "PubScript";
 
@@ -117,6 +128,29 @@ export function Topbar({ onOpenExport, onOpenImport, onToggleMobileNav }: Topbar
     toast.success("Chapter saved");
   };
 
+  const openSaveAsModal = () => {
+    setSaveAsMode("chapter");
+    setSaveAsTitle(`${activeChapter?.title ?? "Chapter 1"} (Copy)`);
+    setSaveAsOpen(true);
+  };
+
+  const handleConfirmSaveAs = async () => {
+    if (saveAsMode === "file") {
+      setSaveAsOpen(false);
+      onOpenExport();
+      return;
+    }
+    const clean = saveAsTitle.trim();
+    if (!clean) return;
+    await saveChapterAs(clean, saveAsMode === "project");
+    setSaveAsOpen(false);
+    toast.success(
+      saveAsMode === "project"
+        ? `Saved project copy as "${clean}"`
+        : `Saved chapter copy as "${clean}"`,
+    );
+  };
+
   return (
     <header className="ps-topbar">
       {onToggleMobileNav && (
@@ -164,6 +198,23 @@ export function Topbar({ onOpenExport, onOpenImport, onToggleMobileNav }: Topbar
               <path d="M5 2.5v3.5h5V2.5M4.5 13.5V9h7v4.5" strokeLinejoin="round" />
             </svg>
             <span>{autosave.saving ? "Saving…" : autosave.dirty ? "Save *" : "Save"}</span>
+          </button>
+          <button
+            type="button"
+            className="ps-nav-item"
+            onClick={openSaveAsModal}
+            style={{
+              width: "auto",
+              padding: "4px 9px",
+              fontSize: 12.5,
+              fontWeight: 600,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+            }}
+            title="Save As (New Chapter Copy, Project Copy, or File on Disk)"
+          >
+            <span>Save As…</span>
           </button>
           <Badge variant={autosave.dirty ? "warning" : "neutral"}>
             {autosave.dirty ? "unsaved" : "saved"}
@@ -223,12 +274,12 @@ export function Topbar({ onOpenExport, onOpenImport, onToggleMobileNav }: Topbar
 
       <button
         type="button"
-        className={`ps-nav-item${aiSidebarOpen ? " is-active" : ""}`}
+        className={`ps-icon-btn${aiSidebarOpen ? " is-active" : ""}`}
         onClick={() => setSettings({ aiSidebarOpen: !aiSidebarOpen })}
-        style={{ width: "auto", padding: "6px 10px" }}
-        title="Toggle AI Chat Sidebar"
+        aria-label="Toggle AI Sidebar"
+        title="Toggle AI Sidebar"
       >
-        <span>✨ AI</span>
+        <span style={{ fontSize: 16, lineHeight: 1 }}>✨</span>
       </button>
 
       {onOpenImport && (
@@ -277,6 +328,107 @@ export function Topbar({ onOpenExport, onOpenImport, onToggleMobileNav }: Topbar
           >
             Sign out
           </button>
+        </div>
+      )}
+
+      {saveAsOpen && (
+        <div
+          className="ps-modal-backdrop"
+          onClick={() => setSaveAsOpen(false)}
+          style={{ zIndex: 400 }}
+        >
+          <div
+            className="ps-modal"
+            style={{ width: "min(440px, 92vw)" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="ps-modal-header">
+              <h3 className="ps-modal-title">Save As…</h3>
+              <button
+                type="button"
+                className="ps-modal-close"
+                onClick={() => setSaveAsOpen(false)}
+                aria-label="Close"
+              >
+                ×
+              </button>
+            </div>
+            <div className="ps-modal-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className={`ps-nav-item${saveAsMode === "chapter" ? " is-active" : ""}`}
+                  style={{ width: "auto", padding: "6px 10px", fontSize: 12.5 }}
+                  onClick={() => {
+                    setSaveAsMode("chapter");
+                    setSaveAsTitle(`${activeChapter?.title ?? "Chapter 1"} (Copy)`);
+                  }}
+                >
+                  📄 New Chapter Copy
+                </button>
+                <button
+                  type="button"
+                  className={`ps-nav-item${saveAsMode === "project" ? " is-active" : ""}`}
+                  style={{ width: "auto", padding: "6px 10px", fontSize: 12.5 }}
+                  onClick={() => {
+                    setSaveAsMode("project");
+                    setSaveAsTitle(`${project?.title ?? "Project"} (Copy)`);
+                  }}
+                >
+                  📚 New Project Copy
+                </button>
+                <button
+                  type="button"
+                  className={`ps-nav-item${saveAsMode === "file" ? " is-active" : ""}`}
+                  style={{ width: "auto", padding: "6px 10px", fontSize: 12.5 }}
+                  onClick={() => setSaveAsMode("file")}
+                >
+                  💾 File on Disk…
+                </button>
+              </div>
+
+              {saveAsMode !== "file" ? (
+                <label className="ps-field">
+                  <span className="ps-field-label">
+                    {saveAsMode === "project" ? "New Project Title" : "New Chapter Title"}
+                  </span>
+                  <input
+                    type="text"
+                    className="ps-input"
+                    value={saveAsTitle}
+                    onChange={(e) => setSaveAsTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void handleConfirmSaveAs();
+                      }
+                    }}
+                    autoFocus
+                  />
+                </label>
+              ) : (
+                <p style={{ margin: 0, fontSize: 13, color: "var(--ps-text-muted)" }}>
+                  Choose the file format (`.docx`, `.odt`, `.epub`, `.pdf`, `.md`, `.html`), file name, and host folder to save a copy on disk.
+                </p>
+              )}
+            </div>
+            <div className="ps-modal-footer">
+              <button
+                type="button"
+                className="ps-btn ps-btn-ghost ps-btn-sm"
+                onClick={() => setSaveAsOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="ps-btn ps-btn-primary ps-btn-sm"
+                onClick={() => void handleConfirmSaveAs()}
+              >
+                {saveAsMode === "file" ? "Choose File & Folder…" : "Save Copy"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </header>

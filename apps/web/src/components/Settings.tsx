@@ -2,7 +2,11 @@ import { useState, useEffect } from "react";
 import {
   useSettings,
   DEFAULT_AI_AGENTS,
+  DEFAULT_TOOLBAR_ITEMS,
+  TOOLBAR_CATALOG,
   type Density,
+  type IndentStyle,
+  type ToolbarItemId,
   type AppSettings,
 } from "../store/settings.js";
 import { api } from "../api.js";
@@ -637,6 +641,93 @@ export function Settings() {
               >
                 Save Directory
               </Button>
+            </div>
+          </div>
+
+          <div className="ps-settings-row">
+            <div>
+              <div className="ps-settings-label">Paragraph Indentation</div>
+              <div className="ps-settings-desc">
+                Choose automatic first-line paragraph indentation (Minimal, Standard, or Deep) or None to indent manually with the Tab key.
+              </div>
+            </div>
+            <Select
+              value={s.indentStyle}
+              onChange={(e) => set({ indentStyle: e.target.value as IndentStyle })}
+              options={[
+                { value: "none", label: "None (Manual Tab Only)" },
+                { value: "minimal", label: "Minimal (1.25 em)" },
+                { value: "standard", label: "Standard (2.25 em)" },
+                { value: "deep", label: "Deep (3.50 em)" },
+              ]}
+            />
+          </div>
+
+          <div className="ps-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+              <div>
+                <div className="ps-settings-label">Writing Formatting Toolbar Buttons</div>
+                <div className="ps-settings-desc">
+                  Add or remove formatting buttons from the writing toolbar. All items can be added or removed.
+                </div>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  set({ toolbarItems: DEFAULT_TOOLBAR_ITEMS });
+                  toast.info("Reset formatting toolbar to default buttons");
+                }}
+              >
+                Reset Toolbar to Defaults
+              </Button>
+            </div>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
+                gap: 8,
+                padding: 12,
+                background: "var(--ps-surface)",
+                border: "1px solid var(--ps-border)",
+                borderRadius: 8,
+              }}
+            >
+              {TOOLBAR_CATALOG.map((item) => {
+                const enabled = s.toolbarItems.includes(item.id);
+                return (
+                  <label
+                    key={item.id}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                      padding: "6px 8px",
+                      borderRadius: 6,
+                      background: enabled
+                        ? "color-mix(in srgb, var(--ps-accent) 12%, var(--ps-surface-2))"
+                        : "var(--ps-surface-2)",
+                      border: enabled
+                        ? "1px solid color-mix(in srgb, var(--ps-accent) 45%, var(--ps-border))"
+                        : "1px solid var(--ps-border)",
+                      fontSize: 12.5,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={enabled}
+                      onChange={(e) => {
+                        const next: ToolbarItemId[] = e.target.checked
+                          ? [...s.toolbarItems, item.id]
+                          : s.toolbarItems.filter((id) => id !== item.id);
+                        set({ toolbarItems: next });
+                      }}
+                    />
+                    <span style={{ fontWeight: enabled ? 600 : 400 }}>{item.label}</span>
+                  </label>
+                );
+              })}
             </div>
           </div>
 

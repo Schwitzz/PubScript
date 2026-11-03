@@ -11,6 +11,82 @@ import { discoverLocalProviders, type ProviderKind, type ThinkingEffort } from "
 import { createUlid } from "@pubscript/core";
 
 export type Density = "compact" | "comfortable";
+export type IndentStyle = "none" | "minimal" | "standard" | "deep";
+
+export type ToolbarItemId =
+  | "paragraph"
+  | "fontFamily"
+  | "fontSize"
+  | "bold"
+  | "italic"
+  | "underline"
+  | "strike"
+  | "highlight"
+  | "superscript"
+  | "subscript"
+  | "textColor"
+  | "clearFormatting"
+  | "alignLeft"
+  | "alignCenter"
+  | "alignRight"
+  | "alignJustify"
+  | "bulletList"
+  | "orderedList"
+  | "blockquote"
+  | "indentation"
+  | "lineSpacing"
+  | "pageWidth"
+  | "sceneBreak"
+  | "footnote"
+  | "undo"
+  | "redo"
+  | "lineNumbers";
+
+export interface ToolbarCatalogItem {
+  id: ToolbarItemId;
+  label: string;
+  group: "Typography" | "Character" | "Alignment & Lists" | "Layout & Insert" | "History & View";
+  defaultEnabled: boolean;
+}
+
+export const TOOLBAR_CATALOG: ToolbarCatalogItem[] = [
+  { id: "paragraph", label: "Paragraph / Heading Style", group: "Typography", defaultEnabled: true },
+  { id: "fontFamily", label: "Font Family", group: "Typography", defaultEnabled: true },
+  { id: "fontSize", label: "Font Size", group: "Typography", defaultEnabled: true },
+  { id: "bold", label: "Bold", group: "Character", defaultEnabled: true },
+  { id: "italic", label: "Italics", group: "Character", defaultEnabled: true },
+  { id: "underline", label: "Underline", group: "Character", defaultEnabled: true },
+  { id: "strike", label: "Strikethrough", group: "Character", defaultEnabled: false },
+  { id: "highlight", label: "Highlight", group: "Character", defaultEnabled: false },
+  { id: "superscript", label: "Superscript", group: "Character", defaultEnabled: false },
+  { id: "subscript", label: "Subscript", group: "Character", defaultEnabled: false },
+  { id: "textColor", label: "Text Color", group: "Character", defaultEnabled: false },
+  { id: "clearFormatting", label: "Clear Formatting", group: "Character", defaultEnabled: false },
+  { id: "alignLeft", label: "Left Justification", group: "Alignment & Lists", defaultEnabled: true },
+  { id: "alignCenter", label: "Center Justification", group: "Alignment & Lists", defaultEnabled: true },
+  { id: "alignRight", label: "Right Justification", group: "Alignment & Lists", defaultEnabled: true },
+  { id: "alignJustify", label: "Wrap / Full Justification", group: "Alignment & Lists", defaultEnabled: true },
+  { id: "bulletList", label: "Bullet List", group: "Alignment & Lists", defaultEnabled: true },
+  { id: "orderedList", label: "Numbered List", group: "Alignment & Lists", defaultEnabled: true },
+  { id: "blockquote", label: "Blockquote", group: "Alignment & Lists", defaultEnabled: false },
+  { id: "sceneBreak", label: "Page / Scene Break", group: "Layout & Insert", defaultEnabled: true },
+  { id: "footnote", label: "Footnote", group: "Layout & Insert", defaultEnabled: true },
+  { id: "indentation", label: "Indentation (Minimal / Standard / Deep)", group: "Layout & Insert", defaultEnabled: false },
+  { id: "lineSpacing", label: "Line Spacing", group: "Layout & Insert", defaultEnabled: false },
+  { id: "pageWidth", label: "Page / Column Width", group: "Layout & Insert", defaultEnabled: false },
+  { id: "undo", label: "Undo", group: "History & View", defaultEnabled: false },
+  { id: "redo", label: "Redo", group: "History & View", defaultEnabled: false },
+  { id: "lineNumbers", label: "Paragraph Numbers", group: "History & View", defaultEnabled: false },
+];
+
+export const DEFAULT_TOOLBAR_ITEMS: ToolbarItemId[] = TOOLBAR_CATALOG.filter(
+  (item) => item.defaultEnabled,
+).map((item) => item.id);
+
+export function applyIndentPreset(indentStyle: IndentStyle): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.indentPreset = indentStyle;
+}
 
 /** Body typeface identifier for the writing column. */
 export type FontFamily =
@@ -251,6 +327,8 @@ export interface AppSettings {
   fontSize: number;
   leading: number;
   measure: number;
+  indentStyle: IndentStyle;
+  toolbarItems: ToolbarItemId[];
   showLineNumbers: boolean;
   wordCountGoal: number;
   autoSave: boolean;
@@ -290,6 +368,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fontSize: 16,
   leading: 1.7,
   measure: 720,
+  indentStyle: "standard",
+  toolbarItems: DEFAULT_TOOLBAR_ITEMS,
   showLineNumbers: false,
   wordCountGoal: 80_000,
   autoSave: true,
@@ -341,6 +421,16 @@ function loadSettings(): AppSettings {
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      indentStyle:
+        parsed.indentStyle === "none" ||
+        parsed.indentStyle === "minimal" ||
+        parsed.indentStyle === "standard" ||
+        parsed.indentStyle === "deep"
+          ? parsed.indentStyle
+          : DEFAULT_SETTINGS.indentStyle,
+      toolbarItems: Array.isArray(parsed.toolbarItems)
+        ? parsed.toolbarItems
+        : DEFAULT_TOOLBAR_ITEMS,
       aiProviders:
         Array.isArray(parsed.aiProviders) && parsed.aiProviders.length > 0
           ? parsed.aiProviders
@@ -373,6 +463,7 @@ export const useSettings = create<SettingsStore>((set, get) => {
     textColor: initial.textColor,
   });
   applyDensity(initial.density);
+  applyIndentPreset(initial.indentStyle);
   applyFontSettings({
     size: initial.fontSize,
     leading: initial.leading,
@@ -400,6 +491,9 @@ export const useSettings = create<SettingsStore>((set, get) => {
       }
       if (patch.density != null) {
         applyDensity(next.density);
+      }
+      if (patch.indentStyle != null) {
+        applyIndentPreset(next.indentStyle);
       }
       if (
         patch.fontSize != null ||
@@ -505,7 +599,35 @@ export const useSettings = create<SettingsStore>((set, get) => {
           clearTimeout(timer);
         }
       } catch {
-        /* endpoint unreachable */
+        /* endpoint unreachable directly from browser; try host proxy */
+        try {
+          const authToken =
+            typeof localStorage !== "undefined"
+              ? localStorage.getItem("pubscript.auth.token")
+              : null;
+          const proxyRes = await fetch("/api/ai/models", {
+            method: "POST",
+            credentials: "include",
+            headers: {
+              "Content-Type": "application/json",
+              ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+            },
+            body: JSON.stringify({
+              baseUrl: provider.baseUrl,
+              apiKey: provider.apiKey,
+            }),
+          });
+          if (proxyRes.ok) {
+            const proxyJson = (await proxyRes.json()) as { models?: string[] };
+            for (const m of proxyJson.models ?? []) {
+              if (typeof m === "string" && m.trim()) {
+                foundModels.add(m.trim());
+              }
+            }
+          }
+        } catch {
+          /* ignore */
+        }
       }
 
       try {

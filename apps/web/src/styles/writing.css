@@ -226,17 +226,32 @@
   border-radius: 3px;
 }
 
-/* First-line book indent toggle */
-.ps-editor-indent .ProseMirror > p {
-  text-indent: 1.75em;
+/* Paragraph Indentation Presets (Issue #7: none, minimal, standard, deep) */
+.ps-editor-indent-none .ProseMirror > p {
+  text-indent: 0;
+  margin-top: 0.45em;
+  margin-bottom: 0.45em;
+}
+.ps-editor-indent-minimal .ProseMirror > p {
+  text-indent: 1.25em;
+  margin-top: 0.35em;
+  margin-bottom: 0.35em;
+}
+.ps-editor-indent-standard .ProseMirror > p {
+  text-indent: 2.25em;
+  margin-top: 0.35em;
+  margin-bottom: 0.35em;
+}
+.ps-editor-indent-deep .ProseMirror > p {
+  text-indent: 3.5em;
   margin-top: 0.35em;
   margin-bottom: 0.35em;
 }
 
-/* Line numbers in the editor left gutter (skips blank paragraphs) */
+/* Line / Paragraph numbers in the editor left gutter (skips blank paragraphs, prints horizontally up to 4 digits — Issue #9.6) */
 .ps-editor-linenumbers .ProseMirror {
   counter-reset: ps-line;
-  padding-left: 44px;
+  padding-left: 58px;
   position: relative;
 }
 .ps-editor-linenumbers .ProseMirror > *:not(:has(> br.ProseMirror-trailingBreak:only-child)) {
@@ -246,17 +261,104 @@
 .ps-editor-linenumbers .ProseMirror > *:not(:has(> br.ProseMirror-trailingBreak:only-child))::before {
   content: counter(ps-line);
   position: absolute;
-  left: -44px;
+  left: -58px;
   top: 0.15em;
-  width: 32px;
+  width: 46px;
   text-align: right;
+  text-indent: 0 !important;
+  white-space: nowrap !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+  letter-spacing: 0 !important;
   font-family: var(--ps-font-mono);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   line-height: 1.4;
   color: var(--ps-text-muted);
-  opacity: 0.6;
+  opacity: 0.65;
   user-select: none;
   pointer-events: none;
+}
+
+/* Icon Dropdown Menus in Formatting Toolbar (Issue #9.2, #9.3) */
+.ps-tool-dropdown-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.ps-tool-dropdown-btn {
+  width: auto !important;
+  min-width: 32px;
+  padding: 0 5px !important;
+  gap: 2px;
+}
+.ps-tool-dropdown-caret {
+  opacity: 0.7;
+}
+.ps-toolbar-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  min-width: 190px;
+  max-height: 310px;
+  overflow-y: auto;
+  background: var(--ps-surface);
+  border: 1px solid var(--ps-border);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  padding: 4px;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ps-toolbar-dropdown-group {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ps-text-muted);
+  padding: 6px 8px 2px;
+}
+.ps-toolbar-dropdown-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ps-text);
+  font-family: var(--ps-font-ui);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.ps-toolbar-dropdown-item:hover {
+  background: var(--ps-surface-2);
+}
+.ps-toolbar-dropdown-item.is-active {
+  background: color-mix(in srgb, var(--ps-accent) 18%, var(--ps-surface-2));
+  border-color: color-mix(in srgb, var(--ps-accent) 55%, transparent);
+  color: var(--ps-accent);
+  font-weight: 600;
+}
+.ps-toolbar-dropdown-check {
+  width: 13px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ps-accent);
+  flex-shrink: 0;
+}
+.ps-toolbar-dropdown-label {
+  flex: 1;
+  white-space: nowrap;
+}
+.ps-toolbar-dropdown-sub {
+  font-size: 11px;
+  color: var(--ps-text-muted);
+  margin-left: 6px;
+  white-space: nowrap;
 }
 
 /* Inline text-anchored AI suggestion highlight (CSS Custom Highlight API) */

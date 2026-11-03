@@ -98,7 +98,7 @@ export default function App() {
             aria-hidden="true"
           />
         )}
-        <Sidebar nav={NAV} />
+        <Sidebar nav={NAV} isMobile={isMobile} />
         <Topbar
           onOpenPalette={() => setPaletteOpen(true)}
           onOpenExport={() => setExportOpen(true)}

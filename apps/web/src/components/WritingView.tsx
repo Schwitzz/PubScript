@@ -2,7 +2,7 @@
  * WritingView — the manuscript editor surface with an OnlyOffice / Word-style
  * formatting toolbar, typography suite, line numbers, and focus mode.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   EditorContent,
@@ -14,7 +14,13 @@ import {
 import type { DocumentRef, AutosaveState } from "@pubscript/core";
 import { Modal, Input, Button, toast } from "@pubscript/ui";
 import { useProjectStore } from "../store/project-store.js";
-import { useSettings, FONT_FAMILIES, type FontFamily } from "../store/settings.js";
+import {
+  useSettings,
+  FONT_FAMILIES,
+  type FontFamily,
+  type IndentStyle,
+  type ToolbarItemId,
+} from "../store/settings.js";
 import { ContextRail } from "../features/entities/ContextRail.js";
 import { MentionPopover } from "../features/entities/MentionPopover.js";
 import { CheckPanel } from "./CheckPanel.js";
@@ -66,6 +72,110 @@ const COLUMN_WIDTHS = [
   { value: 980, label: "Full Page (980px)" },
 ];
 
+const INDENT_OPTIONS: Array<{ value: IndentStyle; label: string; desc: string }> = [
+  { value: "none", label: "None (Manual Tab)", desc: "0 em · Use Tab manually" },
+  { value: "minimal", label: "Minimal Indent", desc: "1.25 em · Compact first-line" },
+  { value: "standard", label: "Standard Indent", desc: "2.25 em · Book manuscript" },
+  { value: "deep", label: "Deep Indent", desc: "3.50 em · Deep literary indent" },
+];
+
+interface DropdownOption {
+  value: string;
+  label: string;
+  sublabel?: string;
+  group?: string;
+  style?: React.CSSProperties;
+}
+
+function ToolbarIconDropdown({
+  title,
+  icon,
+  value,
+  options,
+  onSelect,
+}: {
+  title: string;
+  icon: ReactNode;
+  value: string;
+  options: DropdownOption[];
+  onSelect: (val: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDocDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocDown);
+    return () => document.removeEventListener("mousedown", onDocDown);
+  }, [open]);
+
+  const activeOpt = options.find((o) => o.value === value);
+
+  return (
+    <div ref={wrapRef} className="ps-tool-dropdown-wrap">
+      <button
+        type="button"
+        className={`ps-tool-icon ps-tool-dropdown-btn${open ? " is-active" : ""}`}
+        title={activeOpt ? `${title}: ${activeOpt.label}` : title}
+        aria-label={title}
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        {icon}
+        <svg
+          viewBox="0 0 8 8"
+          width="7"
+          height="7"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          className="ps-tool-dropdown-caret"
+        >
+          <path d="M1.5 2.8L4 5.3l2.5-2.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {open && (
+        <div className="ps-toolbar-dropdown-menu" role="listbox" aria-label={title}>
+          {options.map((opt, idx) => {
+            const prevGroup = idx > 0 ? options[idx - 1]?.group : undefined;
+            const showGroupHeader = opt.group && opt.group !== prevGroup;
+            const isActive = opt.value === value;
+            return (
+              <div key={opt.value}>
+                {showGroupHeader && (
+                  <div className="ps-toolbar-dropdown-group">{opt.group}</div>
+                )}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={isActive}
+                  className={`ps-toolbar-dropdown-item${isActive ? " is-active" : ""}`}
+                  style={opt.style}
+                  onClick={() => {
+                    onSelect(opt.value);
+                    setOpen(false);
+                  }}
+                >
+                  <span className="ps-toolbar-dropdown-check">{isActive ? "✓" : ""}</span>
+                  <span className="ps-toolbar-dropdown-label">{opt.label}</span>
+                  {opt.sublabel && (
+                    <span className="ps-toolbar-dropdown-sub">{opt.sublabel}</span>
+                  )}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function WritingView({ onChapterChange }: WritingViewProps) {
   const navigate = useNavigate();
   const project = useProjectStore((s) => s.project);
@@ -90,15 +200,17 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
   const fontSize = useSettings((st) => st.fontSize);
   const leading = useSettings((st) => st.leading);
   const measure = useSettings((st) => st.measure);
+  const indentStyle = useSettings((st) => st.indentStyle);
+  const toolbarItems = useSettings((st) => st.toolbarItems);
   const showLineNumbers = useSettings((st) => st.showLineNumbers);
   const focusMode = useSettings((st) => st.focusMode);
   const setSettings = useSettings((st) => st.set);
 
-  const [firstLineIndent, setFirstLineIndent] = useState(false);
   const [showContextRail, setShowContextRail] = useState(false);
   const [formattingOpen, setFormattingOpen] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth > 768 : true,
   );
+  const hasTool = (id: ToolbarItemId) => toolbarItems.includes(id);
   const [renamingChapter, setRenamingChapter] = useState(false);
   const [chapterTitleDraft, setChapterTitleDraft] = useState("");
   const [resolvedDomChildIdx, setResolvedDomChildIdx] = useState<number | null>(null);
@@ -358,11 +470,6 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
       .run();
   };
 
-  const handleStepFontSize = (delta: number) => {
-    const next = Math.max(10, Math.min(36, fontSize + delta));
-    setSettings({ fontSize: next });
-  };
-
   return (
     <div className="ps-writing">
       {/* OnlyOffice / Word-style Formatting Toolbar */}
@@ -460,423 +567,490 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
         </div>
 
         <div className={`ps-toolbar-collapsible${formattingOpen ? " is-open" : " is-minimized"}`}>
-          <span className="ps-toolbar-sep" />
+          {(hasTool("undo") || hasTool("redo")) && (
+            <>
+              <span className="ps-toolbar-sep" />
+              <div className="ps-toolbar-group">
+                {hasTool("undo") && (
+                  <button
+                    type="button"
+                    className="ps-tool-icon"
+                    title="Undo (Ctrl+Z)"
+                    aria-label="Undo"
+                    onClick={() => editor?.chain().focus().undo().run()}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+                      <path d="M6 4L2.5 7.5 6 11" strokeLinecap="round" strokeLinejoin="round" />
+                      <path d="M3 7.5h6.5a3.5 3.5 0 0 1 0 7H8" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                )}
+                {hasTool("redo") && (
+                  <button
+                    type="button"
+                    className="ps-tool-icon"
+                    title="Redo (Ctrl+Y)"
+                    aria-label="Redo"
+                    onClick={() => editor?.chain().focus().redo().run()}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+                      <path d="M10 4l3.5 3.5L10 11" strokeLinecap="round" strokeLinejoin="round" />
+                      <path d="M13 7.5H6.5a3.5 3.5 0 0 0 0 7H8" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                )}
+              </div>
+            </>
+          )}
 
-          {/* History: Undo / Redo */}
-          <div className="ps-toolbar-group">
-          <button
-            type="button"
-            className="ps-tool-icon"
-            title="Undo (Ctrl+Z)"
-            aria-label="Undo"
-            onClick={() => editor?.chain().focus().undo().run()}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
-              <path d="M6 4L2.5 7.5 6 11" strokeLinecap="round" strokeLinejoin="round" />
-              <path d="M3 7.5h6.5a3.5 3.5 0 0 1 0 7H8" strokeLinecap="round" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="ps-tool-icon"
-            title="Redo (Ctrl+Y)"
-            aria-label="Redo"
-            onClick={() => editor?.chain().focus().redo().run()}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
-              <path d="M10 4l3.5 3.5L10 11" strokeLinecap="round" strokeLinejoin="round" />
-              <path d="M13 7.5H6.5a3.5 3.5 0 0 0 0 7H8" strokeLinecap="round" />
-            </svg>
-          </button>
+          {/* Typography Icon Dropdowns: Paragraph Style, Font Family, Font Size (Issue #9.2, #9.3, #9.4) */}
+          {(hasTool("paragraph") || hasTool("fontFamily") || hasTool("fontSize")) && (
+            <>
+              <span className="ps-toolbar-sep" />
+              <div className="ps-toolbar-group">
+                {hasTool("paragraph") && (
+                  <ToolbarIconDropdown
+                    title="Paragraph / Heading Style"
+                    value={currentBlockStyle()}
+                    onSelect={(val) => applyBlockStyle(val)}
+                    icon={
+                      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6">
+                        <path d="M7.5 3v10M10.5 3v10M12 3H6a2.5 2.5 0 0 0 0 5h1.5" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    }
+                    options={[
+                      { value: "paragraph", label: "Normal Text" },
+                      { value: "h1", label: "Heading 1" },
+                      { value: "h2", label: "Heading 2" },
+                      { value: "h3", label: "Heading 3" },
+                      { value: "blockquote", label: "Blockquote" },
+                      { value: "codeBlock", label: "Code Block" },
+                    ]}
+                  />
+                )}
+
+                {hasTool("fontFamily") && (
+                  <ToolbarIconDropdown
+                    title="Font Family"
+                    value={fontFamily}
+                    onSelect={(val) => setSettings({ fontFamily: val as FontFamily })}
+                    icon={
+                      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6">
+                        <path d="M3 13L7 3l4 10M4.5 9.5h5M11.5 13V7.5a1.5 1.5 0 0 1 3 0V13M11.5 10.5h3" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    }
+                    options={FONT_FAMILIES.map((f) => ({
+                      value: f.value,
+                      label: f.label,
+                      group: f.category,
+                      style: { fontFamily: f.css },
+                    }))}
+                  />
+                )}
+
+                {hasTool("fontSize") && (
+                  <ToolbarIconDropdown
+                    title="Font Size"
+                    value={String(fontSize)}
+                    onSelect={(val) => setSettings({ fontSize: Number(val) })}
+                    icon={
+                      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6">
+                        <path d="M2 4h7M5.5 4v9M9.5 7.5h5M12 7.5V13" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    }
+                    options={FONT_SIZES.map((sz) => ({
+                      value: String(sz),
+                      label: `${sz} pt`,
+                    }))}
+                  />
+                )}
+              </div>
+            </>
+          )}
+
+          {/* Character Marks: Bold, Italic, Underline, Strike, Highlight, Sup, Sub, Color, Clear */}
+          {(hasTool("bold") ||
+            hasTool("italic") ||
+            hasTool("underline") ||
+            hasTool("strike") ||
+            hasTool("highlight") ||
+            hasTool("superscript") ||
+            hasTool("subscript") ||
+            hasTool("textColor") ||
+            hasTool("clearFormatting")) && (
+            <>
+              <span className="ps-toolbar-sep" />
+              <div className="ps-toolbar-group">
+                {hasTool("bold") && (
+                  <button
+                    type="button"
+                    className={`ps-tool-icon${editor?.isActive("bold") ? " is-active" : ""}`}
+                    title="Bold (Ctrl+B)"
+                    aria-label="Bold"
+                    onClick={() => editor?.chain().focus().toggleBold().run()}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9">
+                      <path d="M4.5 3h4.2a2.3 2.3 0 0 1 0 4.6H4.5V3zM4.5 7.6h4.8a2.4 2.4 0 0 1 0 4.8H4.5V7.6z" strokeLinejoin="round" />
+                    </svg>
+                  </button>
+                )}
+
+                {hasTool("italic") && (
+                  <button
+                    type="button"
+                    className={`ps-tool-icon${editor?.isActive("italic") ? " is-active" : ""}`}
+                    title="Italic (Ctrl+I)"
+                    aria-label="Italic"
+                    onClick={() => editor?.chain().focus().toggleItalic().run()}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7">
+                      <path d="M6.5 3h5M4.5 13h5M9.5 3l-3 10" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                )}
+
+                {hasTool("underline") && (
+                  <button
+                    type="button"
+                    className={`ps-tool-icon${editor?.isActive("underline") ? " is-active" : ""}`}
+                    title="Underline (Ctrl+U)"
+                    aria-label="Underline"
+                    onClick={() => editor?.chain().focus().toggleUnderline().run()}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+                      <path d="M4.5 3v4.5a3.5 3.5 0 0 0 7 0V3M3.5 13.5h9" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                )}
+
+                {hasTool("strike") && (
+                  <button
+                    type="button"
+                    className={`ps-tool-icon${editor?.isActive("strike") ? " is-active" : ""}`}
+                    title="Strikethrough"
+                    aria-label="Strikethrough"
+                    onClick={() => editor?.chain().focus().toggleStrike().run()}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+                      <path d="M2.5 8h11M10.5 4.5c0-1-1.1-1.8-2.5-1.8s-2.5.8-2.5 1.8c0 2 5 1.8 5 4.2 0 1.2-1.1 2-2.5 2s-2.5-.8-2.5-2" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                )}
+
+                {hasTool("highlight") && (
+                  <button
+                    type="button"
+                    className={`ps-tool-icon${editor?.isActive("highlight") ? " is-active" : ""}`}
+                    title="Highlight Text"
+                    aria-label="Highlight Text"
+                    onClick={() => editor?.chain().focus().toggleMark("highlight").run()}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
+                      <path d="M9.5 3l3.5 3.5-5.5 5.5H4V8.5L9.5 3zM3 13.5h10" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </button>
+                )}
+
+                {hasTool("superscript") && (
+                  <button
+                    type="button"
+                    className={`ps-tool-icon${editor?.isActive("superscript") ? " is-active" : ""}`}
+                    title="Superscript"
+                    aria-label="Superscript"
+                    onClick={() => editor?.chain().focus().toggleMark("superscript").run()}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
+                      <path d="M3 6l5 6M8 6l-5 6M11 3.5h2.5v2H11v2h2.5" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </button>
+                )}
+
+                {hasTool("subscript") && (
+                  <button
+                    type="button"
+                    className={`ps-tool-icon${editor?.isActive("subscript") ? " is-active" : ""}`}
+                    title="Subscript"
+                    aria-label="Subscript"
+                    onClick={() => editor?.chain().focus().toggleMark("subscript").run()}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
+                      <path d="M3 4l5 6M8 4l-5 6M11 9.5h2.5v2H11v2h2.5" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </button>
+                )}
+
+                {hasTool("textColor") && (
+                  <label className="ps-tool-icon ps-tool-color" title="Text Color" aria-label="Text Color">
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
+                      <path d="M4.5 11L8 3l3.5 8M5.7 8.5h4.6" strokeLinecap="round" strokeLinejoin="round" />
+                      <line x1="3" y1="13.5" x2="13" y2="13.5" stroke="var(--ps-accent)" strokeWidth="2.4" strokeLinecap="round" />
+                    </svg>
+                    <input
+                      type="color"
+                      className="ps-tool-color-input"
+                      onChange={(e) =>
+                        editor?.chain().focus().setMark("textStyle", { color: e.target.value }).run()
+                      }
+                    />
+                  </label>
+                )}
+
+                {hasTool("clearFormatting") && (
+                  <button
+                    type="button"
+                    className="ps-tool-icon"
+                    title="Clear Formatting"
+                    aria-label="Clear Formatting"
+                    onClick={() => editor?.chain().focus().unsetAllMarks().clearNodes().run()}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
+                      <path d="M4 3h8M8 3l-2.5 9M3 13l10-10" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* Alignment & Justification: Left, Center, Right, Justify */}
+          {(hasTool("alignLeft") ||
+            hasTool("alignCenter") ||
+            hasTool("alignRight") ||
+            hasTool("alignJustify")) && (
+            <>
+              <span className="ps-toolbar-sep" />
+              <div className="ps-toolbar-group">
+                {hasTool("alignLeft") && (
+                  <button
+                    type="button"
+                    className={`ps-tool-icon${currentTextAlign() === "left" ? " is-active" : ""}`}
+                    title="Align Left"
+                    aria-label="Align Left"
+                    onClick={() => setTextAlign("left")}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+                      <path d="M2.5 3.5h11M2.5 6.5h7.5M2.5 9.5h11M2.5 12.5h6.5" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                )}
+
+                {hasTool("alignCenter") && (
+                  <button
+                    type="button"
+                    className={`ps-tool-icon${currentTextAlign() === "center" ? " is-active" : ""}`}
+                    title="Align Center"
+                    aria-label="Align Center"
+                    onClick={() => setTextAlign("center")}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+                      <path d="M2.5 3.5h11M4.5 6.5h7M2.5 9.5h11M5 12.5h6" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                )}
+
+                {hasTool("alignRight") && (
+                  <button
+                    type="button"
+                    className={`ps-tool-icon${currentTextAlign() === "right" ? " is-active" : ""}`}
+                    title="Align Right"
+                    aria-label="Align Right"
+                    onClick={() => setTextAlign("right")}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+                      <path d="M2.5 3.5h11M6 6.5h7.5M2.5 9.5h11M7 12.5h6.5" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                )}
+
+                {hasTool("alignJustify") && (
+                  <button
+                    type="button"
+                    className={`ps-tool-icon${currentTextAlign() === "justify" ? " is-active" : ""}`}
+                    title="Wrap / Justify Text"
+                    aria-label="Justify Text"
+                    onClick={() => setTextAlign("justify")}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+                      <path d="M2.5 3.5h11M2.5 6.5h11M2.5 9.5h11M2.5 12.5h11" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* Lists, Indentation Dropdown, Line Spacing Dropdown, Page Width Dropdown */}
+          {(hasTool("bulletList") ||
+            hasTool("orderedList") ||
+            hasTool("blockquote") ||
+            hasTool("indentation") ||
+            hasTool("lineSpacing") ||
+            hasTool("pageWidth")) && (
+            <>
+              <span className="ps-toolbar-sep" />
+              <div className="ps-toolbar-group">
+                {hasTool("bulletList") && (
+                  <button
+                    type="button"
+                    className={`ps-tool-icon${editor?.isActive("bulletList") ? " is-active" : ""}`}
+                    title="Bullet List"
+                    aria-label="Bullet List"
+                    onClick={() => editor?.chain().focus().toggleBulletList().run()}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+                      <circle cx="3" cy="4" r="1" fill="currentColor" />
+                      <circle cx="3" cy="8" r="1" fill="currentColor" />
+                      <circle cx="3" cy="12" r="1" fill="currentColor" />
+                      <path d="M6 4h7.5M6 8h7.5M6 12h7.5" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                )}
+
+                {hasTool("orderedList") && (
+                  <button
+                    type="button"
+                    className={`ps-tool-icon${editor?.isActive("orderedList") ? " is-active" : ""}`}
+                    title="Numbered List"
+                    aria-label="Numbered List"
+                    onClick={() => editor?.chain().focus().toggleOrderedList().run()}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
+                      <path d="M2.5 3v3M2.5 8h1.5v1.5H2.5V11H4M6 4h7.5M6 8h7.5M6 12h7.5" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </button>
+                )}
+
+                {hasTool("blockquote") && (
+                  <button
+                    type="button"
+                    className={`ps-tool-icon${editor?.isActive("blockquote") ? " is-active" : ""}`}
+                    title="Blockquote"
+                    aria-label="Blockquote"
+                    onClick={() => editor?.chain().focus().toggleBlockquote().run()}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
+                      <path d="M3 4v8M6.5 5h6.5M6.5 8h5M6.5 11h6.5" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                )}
+
+                {hasTool("indentation") && (
+                  <ToolbarIconDropdown
+                    title="Paragraph Indentation"
+                    value={indentStyle}
+                    onSelect={(val) => setSettings({ indentStyle: val as IndentStyle })}
+                    icon={
+                      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5">
+                        <path d="M2.5 4l2.5 2-2.5 2M7 4.5h6.5M2.5 9.5h11M2.5 12.5h11" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    }
+                    options={INDENT_OPTIONS.map((opt) => ({
+                      value: opt.value,
+                      label: opt.label,
+                      sublabel: opt.desc,
+                    }))}
+                  />
+                )}
+
+                {hasTool("lineSpacing") && (
+                  <ToolbarIconDropdown
+                    title="Line Spacing"
+                    value={String(leading)}
+                    onSelect={(val) => setSettings({ leading: Number(val) })}
+                    icon={
+                      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5">
+                        <path d="M3.5 3v10M2 4.5L3.5 3 5 4.5M2 11.5L3.5 13 5 11.5M7.5 4h6M7.5 8h6M7.5 12h6" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    }
+                    options={LINE_SPACINGS.map((sp) => ({
+                      value: String(sp),
+                      label: `${sp.toFixed(2).replace(/\.00$/, ".0")}×`,
+                    }))}
+                  />
+                )}
+
+                {hasTool("pageWidth") && (
+                  <ToolbarIconDropdown
+                    title="Page Column Width"
+                    value={String(measure)}
+                    onSelect={(val) => setSettings({ measure: Number(val) })}
+                    icon={
+                      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5">
+                        <path d="M2 8h12M4.5 5.5L2 8l2.5 2.5M11.5 5.5L14 8l-2.5 2.5" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    }
+                    options={COLUMN_WIDTHS.map((cw) => ({
+                      value: String(cw.value),
+                      label: cw.label,
+                    }))}
+                  />
+                )}
+              </div>
+            </>
+          )}
+
+          {/* Insert Manuscript Elements: Scene Break, Footnote */}
+          {(hasTool("sceneBreak") || hasTool("footnote")) && (
+            <>
+              <span className="ps-toolbar-sep" />
+              <div className="ps-toolbar-group">
+                {hasTool("sceneBreak") && (
+                  <button
+                    type="button"
+                    className="ps-tool-icon"
+                    title="Insert Page / Scene Break (* * *)"
+                    aria-label="Insert Scene Break"
+                    onClick={insertSceneBreak}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor">
+                      <circle cx="4" cy="8" r="1.4" />
+                      <circle cx="8" cy="8" r="1.4" />
+                      <circle cx="12" cy="8" r="1.4" />
+                    </svg>
+                  </button>
+                )}
+
+                {hasTool("footnote") && (
+                  <button
+                    type="button"
+                    className="ps-tool-icon"
+                    title="Insert Footnote"
+                    aria-label="Insert Footnote"
+                    onClick={insertFootnote}
+                  >
+                    <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
+                      <path d="M4 12V4h4.5M4 8h3.5M11.5 3.5v5M10 5l1.5-1.5" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </button>
+                )}
+              </div>
+            </>
+          )}
         </div>
 
         <span className="ps-toolbar-sep" />
 
-        {/* Typography: Paragraph Style, Font Family, Font Size */}
+        {/* View Toggles grouped together: Paragraph Numbers (if enabled), Focus Mode, Spellcheck Panel, and (i) Story Context Rail (Issue #9.7) */}
         <div className="ps-toolbar-group">
-          <select
-            className="ps-toolbar-select"
-            title="Paragraph / Heading Style"
-            aria-label="Paragraph Style"
-            value={currentBlockStyle()}
-            onChange={(e) => applyBlockStyle(e.target.value)}
-          >
-            <option value="paragraph">Normal Text</option>
-            <option value="h1">Heading 1</option>
-            <option value="h2">Heading 2</option>
-            <option value="h3">Heading 3</option>
-            <option value="blockquote">Blockquote</option>
-            <option value="codeBlock">Code Block</option>
-          </select>
-
-          <select
-            className="ps-toolbar-select ps-toolbar-font-select"
-            title="Font Family"
-            aria-label="Font Family"
-            value={fontFamily}
-            onChange={(e) => setSettings({ fontFamily: e.target.value as FontFamily })}
-          >
-            {(["Serif", "Display", "Sans-Serif", "Monospace"] as const).map((cat) => (
-              <optgroup key={cat} label={cat}>
-                {FONT_FAMILIES.filter((f) => f.category === cat).map((f) => (
-                  <option key={f.value} value={f.value}>
-                    {f.label}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-
-          <select
-            className="ps-toolbar-select ps-toolbar-size-select"
-            title="Font Size"
-            aria-label="Font Size"
-            value={String(fontSize)}
-            onChange={(e) => setSettings({ fontSize: Number(e.target.value) })}
-          >
-            {FONT_SIZES.map((sz) => (
-              <option key={sz} value={String(sz)}>
-                {sz} pt
-              </option>
-            ))}
-          </select>
-
-          <button
-            type="button"
-            className="ps-tool-icon"
-            title="Decrease Font Size"
-            aria-label="Decrease Font Size"
-            onClick={() => handleStepFontSize(-1)}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M2.5 12L6 4l3.5 8M3.7 9.5h4.6M11 8h3.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="ps-tool-icon"
-            title="Increase Font Size"
-            aria-label="Increase Font Size"
-            onClick={() => handleStepFontSize(1)}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M2 12L5.5 4 9 12M3.2 9.5h4.6M12.2 6v4M10.2 8h4" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-        </div>
-
-        <span className="ps-toolbar-sep" />
-
-        {/* Character Marks: Bold, Italic, Underline, Strike, Highlight, Sup, Sub, Color, Clear */}
-        <div className="ps-toolbar-group">
-          <button
-            type="button"
-            className={`ps-tool-icon${editor?.isActive("bold") ? " is-active" : ""}`}
-            title="Bold (Ctrl+B)"
-            aria-label="Bold"
-            onClick={() => editor?.chain().focus().toggleBold().run()}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.9">
-              <path d="M4.5 3h4.2a2.3 2.3 0 0 1 0 4.6H4.5V3zM4.5 7.6h4.8a2.4 2.4 0 0 1 0 4.8H4.5V7.6z" strokeLinejoin="round" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            className={`ps-tool-icon${editor?.isActive("italic") ? " is-active" : ""}`}
-            title="Italic (Ctrl+I)"
-            aria-label="Italic"
-            onClick={() => editor?.chain().focus().toggleItalic().run()}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7">
-              <path d="M6.5 3h5M4.5 13h5M9.5 3l-3 10" strokeLinecap="round" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            className={`ps-tool-icon${editor?.isActive("underline") ? " is-active" : ""}`}
-            title="Underline (Ctrl+U)"
-            aria-label="Underline"
-            onClick={() => editor?.chain().focus().toggleUnderline().run()}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
-              <path d="M4.5 3v4.5a3.5 3.5 0 0 0 7 0V3M3.5 13.5h9" strokeLinecap="round" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            className={`ps-tool-icon${editor?.isActive("strike") ? " is-active" : ""}`}
-            title="Strikethrough"
-            aria-label="Strikethrough"
-            onClick={() => editor?.chain().focus().toggleStrike().run()}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
-              <path d="M2.5 8h11M10.5 4.5c0-1-1.1-1.8-2.5-1.8s-2.5.8-2.5 1.8c0 2 5 1.8 5 4.2 0 1.2-1.1 2-2.5 2s-2.5-.8-2.5-2" strokeLinecap="round" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            className={`ps-tool-icon${editor?.isActive("highlight") ? " is-active" : ""}`}
-            title="Highlight Text"
-            aria-label="Highlight Text"
-            onClick={() => editor?.chain().focus().toggleMark("highlight").run()}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M9.5 3l3.5 3.5-5.5 5.5H4V8.5L9.5 3zM3 13.5h10" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            className={`ps-tool-icon${editor?.isActive("superscript") ? " is-active" : ""}`}
-            title="Superscript"
-            aria-label="Superscript"
-            onClick={() => editor?.chain().focus().toggleMark("superscript").run()}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M3 6l5 6M8 6l-5 6M11 3.5h2.5v2H11v2h2.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            className={`ps-tool-icon${editor?.isActive("subscript") ? " is-active" : ""}`}
-            title="Subscript"
-            aria-label="Subscript"
-            onClick={() => editor?.chain().focus().toggleMark("subscript").run()}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M3 4l5 6M8 4l-5 6M11 9.5h2.5v2H11v2h2.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-
-          <label className="ps-tool-icon ps-tool-color" title="Text Color" aria-label="Text Color">
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M4.5 11L8 3l3.5 8M5.7 8.5h4.6" strokeLinecap="round" strokeLinejoin="round" />
-              <line x1="3" y1="13.5" x2="13" y2="13.5" stroke="var(--ps-accent)" strokeWidth="2.4" strokeLinecap="round" />
-            </svg>
-            <input
-              type="color"
-              className="ps-tool-color-input"
-              onChange={(e) =>
-                editor?.chain().focus().setMark("textStyle", { color: e.target.value }).run()
-              }
-            />
-          </label>
-
-          <button
-            type="button"
-            className="ps-tool-icon"
-            title="Clear Formatting"
-            aria-label="Clear Formatting"
-            onClick={() => editor?.chain().focus().unsetAllMarks().clearNodes().run()}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M4 3h8M8 3l-2.5 9M3 13l10-10" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
-
-        <span className="ps-toolbar-sep" />
-
-        {/* Alignment & Justification: Left, Center, Right, Justify */}
-        <div className="ps-toolbar-group">
-          <button
-            type="button"
-            className={`ps-tool-icon${currentTextAlign() === "left" ? " is-active" : ""}`}
-            title="Align Left"
-            aria-label="Align Left"
-            onClick={() => setTextAlign("left")}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
-              <path d="M2.5 3.5h11M2.5 6.5h7.5M2.5 9.5h11M2.5 12.5h6.5" strokeLinecap="round" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            className={`ps-tool-icon${currentTextAlign() === "center" ? " is-active" : ""}`}
-            title="Align Center"
-            aria-label="Align Center"
-            onClick={() => setTextAlign("center")}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
-              <path d="M2.5 3.5h11M4.5 6.5h7M2.5 9.5h11M5 12.5h6" strokeLinecap="round" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            className={`ps-tool-icon${currentTextAlign() === "right" ? " is-active" : ""}`}
-            title="Align Right"
-            aria-label="Align Right"
-            onClick={() => setTextAlign("right")}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
-              <path d="M2.5 3.5h11M6 6.5h7.5M2.5 9.5h11M7 12.5h6.5" strokeLinecap="round" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            className={`ps-tool-icon${currentTextAlign() === "justify" ? " is-active" : ""}`}
-            title="Justify Text"
-            aria-label="Justify Text"
-            onClick={() => setTextAlign("justify")}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
-              <path d="M2.5 3.5h11M2.5 6.5h11M2.5 9.5h11M2.5 12.5h11" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
-
-        <span className="ps-toolbar-sep" />
-
-        {/* Lists, First-line Indent, Line Spacing, Column Width */}
-        <div className="ps-toolbar-group">
-          <button
-            type="button"
-            className={`ps-tool-icon${editor?.isActive("bulletList") ? " is-active" : ""}`}
-            title="Bullet List"
-            aria-label="Bullet List"
-            onClick={() => editor?.chain().focus().toggleBulletList().run()}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
-              <circle cx="3" cy="4" r="1" fill="currentColor" />
-              <circle cx="3" cy="8" r="1" fill="currentColor" />
-              <circle cx="3" cy="12" r="1" fill="currentColor" />
-              <path d="M6 4h7.5M6 8h7.5M6 12h7.5" strokeLinecap="round" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            className={`ps-tool-icon${editor?.isActive("orderedList") ? " is-active" : ""}`}
-            title="Numbered List"
-            aria-label="Numbered List"
-            onClick={() => editor?.chain().focus().toggleOrderedList().run()}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M2.5 3v3M2.5 8h1.5v1.5H2.5V11H4M6 4h7.5M6 8h7.5M6 12h7.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            className={`ps-tool-icon${editor?.isActive("blockquote") ? " is-active" : ""}`}
-            title="Blockquote"
-            aria-label="Blockquote"
-            onClick={() => editor?.chain().focus().toggleBlockquote().run()}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
-              <path d="M3 4v8M6.5 5h6.5M6.5 8h5M6.5 11h6.5" strokeLinecap="round" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            className={`ps-tool-icon${firstLineIndent ? " is-active" : ""}`}
-            title="First-Line Book Paragraph Indent"
-            aria-label="First-Line Paragraph Indent"
-            onClick={() => setFirstLineIndent((v) => !v)}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M2.5 4l2.5 2-2.5 2M7 4.5h6.5M2.5 9.5h11M2.5 12.5h11" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-
-          <label className="ps-toolbar-icon-select" title="Line Spacing (Leading)">
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M3.5 3v10M2 4.5L3.5 3 5 4.5M2 11.5L3.5 13 5 11.5M7.5 4h6M7.5 8h6M7.5 12h6" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <select
-              className="ps-toolbar-select ps-toolbar-compact-select"
-              aria-label="Line Spacing"
-              value={String(leading)}
-              onChange={(e) => setSettings({ leading: Number(e.target.value) })}
+          {hasTool("lineNumbers") && (
+            <button
+              type="button"
+              className={`ps-tool-icon${showLineNumbers ? " is-active" : ""}`}
+              title="Toggle Paragraph Numbers"
+              aria-label="Toggle Paragraph Numbers"
+              aria-pressed={showLineNumbers}
+              onClick={() => setSettings({ showLineNumbers: !showLineNumbers })}
             >
-              {LINE_SPACINGS.map((sp) => (
-                <option key={sp} value={String(sp)}>
-                  {sp.toFixed(2).replace(/\.00$/, ".0")}×
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="ps-toolbar-icon-select" title="Page Column Width">
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M2 8h12M4.5 5.5L2 8l2.5 2.5M11.5 5.5L14 8l-2.5 2.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <select
-              className="ps-toolbar-select ps-toolbar-compact-select"
-              aria-label="Column Width"
-              value={String(measure)}
-              onChange={(e) => setSettings({ measure: Number(e.target.value) })}
-            >
-              {COLUMN_WIDTHS.map((cw) => (
-                <option key={cw.value} value={String(cw.value)}>
-                  {cw.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
-        <span className="ps-toolbar-sep" />
-
-        {/* Insert Manuscript Elements: Scene Break, Divider, Footnote */}
-        <div className="ps-toolbar-group">
-          <button
-            type="button"
-            className="ps-tool-icon"
-            title="Insert Scene Break (* * *)"
-            aria-label="Insert Scene Break"
-            onClick={insertSceneBreak}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor">
-              <circle cx="4" cy="8" r="1.4" />
-              <circle cx="8" cy="8" r="1.4" />
-              <circle cx="12" cy="8" r="1.4" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            className="ps-tool-icon"
-            title="Insert Footnote"
-            aria-label="Insert Footnote"
-            onClick={insertFootnote}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M4 12V4h4.5M4 8h3.5M11.5 3.5v5M10 5l1.5-1.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-        </div>
-
-        <span className="ps-toolbar-sep" />
-
-        {/* View Toggles: Line Numbers, Focus Mode, Spellcheck Panel, Context Rail */}
-        <div className="ps-toolbar-group">
-          <button
-            type="button"
-            className={`ps-tool-icon${showLineNumbers ? " is-active" : ""}`}
-            title="Toggle Line Numbers"
-            aria-label="Toggle Line Numbers"
-            aria-pressed={showLineNumbers}
-            onClick={() => setSettings({ showLineNumbers: !showLineNumbers })}
-          >
-            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M2.5 3.5h1v3M2 6.5h2M2 10h2l-2 2.5h2M6.5 4.5h7M6.5 8h7M6.5 11.5h7" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
+              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <path d="M2.5 3.5h1v3M2 6.5h2M2 10h2l-2 2.5h2M6.5 4.5h7M6.5 8h7M6.5 11.5h7" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          )}
 
           <button
             type="button"
             className={`ps-tool-icon${focusMode ? " is-active" : ""}`}
-            title="Toggle Focus Mode (F2) — Dim surrounding paragraphs"
+            title="Toggle Focus Mode (F2) — Dim surrounding UI"
             aria-label="Toggle Focus Mode"
             aria-pressed={focusMode}
             onClick={() => setSettings({ focusMode: !focusMode })}
@@ -898,10 +1072,7 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
               <path d="M3 10l2.5-6L8 10M3.8 8.2h3.4M9.5 10.5l2 2 3-3.5" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </button>
-        </div>
-        </div>
 
-        <div className="ps-toolbar-group" style={{ marginLeft: "auto" }}>
           <button
             type="button"
             className={`ps-tool-icon${showContextRail ? " is-active" : ""}`}
@@ -937,7 +1108,7 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
       {/* Main Editor Body + Context Rail */}
       <div className="ps-writing-body">
         <div
-          className={`ps-editor-scroll${focusMode ? " ps-editor-focus" : ""}${showLineNumbers ? " ps-editor-linenumbers" : ""}${firstLineIndent ? " ps-editor-indent" : ""}`}
+          className={`ps-editor-scroll${focusMode ? " ps-editor-focus" : ""}${showLineNumbers ? " ps-editor-linenumbers" : ""} ps-editor-indent-${indentStyle}`}
         >
           <div className="ps-editor-writing">
             {resolvedDomChildIdx != null && resolvedDomChildIdx >= 1 && (

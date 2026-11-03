@@ -1421,7 +1421,8 @@ body {
     display: inline-flex;
   }
 
-  /* 1. Side panels hide completely when closed and dismiss when tapping outside */
+  /* 1. Side panels hide completely when closed and dismiss when tapping outside.
+     On mobile (Issue #8), the left sidebar opens as a compact icons-only rail (58px). */
   .ps-sidebar {
     display: none !important;
   }
@@ -1431,9 +1432,23 @@ body {
     top: 0;
     bottom: 0;
     left: 0;
-    width: min(270px, 82vw) !important;
+    width: 58px !important;
+    padding: 10px 6px !important;
+    align-items: center !important;
     z-index: 210;
-    box-shadow: 12px 0 32px rgba(0, 0, 0, 0.5);
+    box-shadow: 8px 0 24px rgba(0, 0, 0, 0.45);
+  }
+  .ps-app.is-mobile-nav-open .ps-sidebar .ps-nav-label,
+  .ps-app.is-mobile-nav-open .ps-sidebar .ps-nav-section-title,
+  .ps-app.is-mobile-nav-open .ps-sidebar .ps-sidebar-project-meta,
+  .ps-app.is-mobile-nav-open .ps-sidebar .ps-sidebar-revisions,
+  .ps-app.is-mobile-nav-open .ps-sidebar .ps-sidebar-toggle {
+    display: none !important;
+  }
+  .ps-app.is-mobile-nav-open .ps-sidebar .ps-nav-item {
+    justify-content: center;
+    padding: 8px 0;
+    width: 42px;
   }
   .ps-app.is-mobile-nav-open .ps-mobile-nav-backdrop {
     display: block;

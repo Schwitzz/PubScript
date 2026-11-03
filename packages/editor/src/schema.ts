@@ -126,6 +126,144 @@ export const TextAlignExtension = Extension.create({
       },
     ];
   },
+  addKeyboardShortcuts() {
+    const presetToEm = (preset: string | undefined): string => {
+      if (preset === "minimal") return "1.25em";
+      if (preset === "deep") return "3.5em";
+      if (preset === "standard") return "2.25em";
+      return "2.25em";
+    };
+    const nextIndentStep = (current: string | null | undefined, preset: string | undefined): string => {
+      const base = presetToEm(preset);
+      if (!current || current === "0em" || current === "0px") {
+        return base;
+      }
+      if (current === "1.25em") return "2.25em";
+      if (current === "2.25em") return "3.5em";
+      if (current === "3.5em") return "5em";
+      return "5em";
+    };
+    const prevIndentStep = (current: string | null | undefined): string => {
+      if (current === "5em") return "3.5em";
+      if (current === "3.5em") return "2.25em";
+      if (current === "2.25em") return "1.25em";
+      return "0em";
+    };
+
+    return {
+      Tab: ({ editor }) => {
+        if (editor.isActive("listItem")) {
+          editor.commands.sinkListItem("listItem");
+          return true;
+        }
+        const { state } = editor;
+        const { $from, empty } = state.selection;
+        const parent = $from.parent;
+        const preset =
+          typeof document !== "undefined"
+            ? document.documentElement.dataset.indentPreset
+            : "standard";
+
+        // At start of block (or non-collapsed selection): adjust paragraph first-line indent
+        const textBefore = parent.textBetween(0, $from.parentOffset, "", "");
+        if (!empty || $from.parentOffset === 0 || textBefore.trim().length === 0) {
+          const curAttr = (parent.attrs as { textIndent?: string | null }).textIndent ?? null;
+          const effectiveCur =
+            curAttr ?? (preset && preset !== "none" ? presetToEm(preset) : "0em");
+          const next = nextIndentStep(effectiveCur, preset);
+          const nodeType = parent.type.name === "heading" ? "heading" : "paragraph";
+          editor.commands.updateAttributes(nodeType, { textIndent: next });
+          return true;
+        }
+
+        // Mid-paragraph: insert manual tab spacing without leaving the writing pane
+        editor.commands.insertContent("\u00a0\u00a0\u00a0\u00a0");
+        return true;
+      },
+
+      "Shift-Tab": ({ editor }) => {
+        if (editor.isActive("listItem")) {
+          editor.commands.liftListItem("listItem");
+          return true;
+        }
+        const { $from } = editor.state.selection;
+        const parent = $from.parent;
+        const preset =
+          typeof document !== "undefined"
+            ? document.documentElement.dataset.indentPreset
+            : "standard";
+        const curAttr = (parent.attrs as { textIndent?: string | null }).textIndent ?? null;
+        const effectiveCur =
+          curAttr ?? (preset && preset !== "none" ? presetToEm(preset) : "0em");
+        const prev = prevIndentStep(effectiveCur);
+        const nodeType = parent.type.name === "heading" ? "heading" : "paragraph";
+        editor.commands.updateAttributes(nodeType, { textIndent: prev });
+        return true;
+      },
+
+      Backspace: ({ editor }) => {
+        const { state } = editor;
+        const { $from, empty } = state.selection;
+        if (!empty || $from.parentOffset !== 0) return false;
+        const parent = $from.parent;
+        if (parent.type.name !== "paragraph") return false;
+        const preset =
+          typeof document !== "undefined"
+            ? document.documentElement.dataset.indentPreset
+            : "none";
+        const curAttr = (parent.attrs as { textIndent?: string | null }).textIndent ?? null;
+        const isIndented =
+          (curAttr !== null && curAttr !== "0em" && curAttr !== "0px") ||
+          (curAttr === null && preset !== undefined && preset !== "none");
+        if (isIndented) {
+          editor.commands.updateAttributes("paragraph", { textIndent: "0em" });
+          return true;
+        }
+        return false;
+      },
+
+      Enter: ({ editor }) => {
+        if (editor.isActive("listItem") || editor.isActive("codeBlock")) {
+          return false;
+        }
+        const { state } = editor;
+        const { $from, empty } = state.selection;
+        const parent = $from.parent;
+        const preset =
+          typeof document !== "undefined"
+            ? document.documentElement.dataset.indentPreset
+            : "none";
+
+        // Pressing Enter on an empty manually-indented paragraph resets it to flush-left (Word/OnlyOffice behavior)
+        if (
+          empty &&
+          parent.type.name === "paragraph" &&
+          parent.textContent.length === 0
+        ) {
+          const curAttr = (parent.attrs as { textIndent?: string | null }).textIndent ?? null;
+          if (curAttr && curAttr !== "0em" && (!preset || preset === "none")) {
+            editor.commands.updateAttributes("paragraph", { textIndent: "0em" });
+            return true;
+          }
+        }
+
+        // Split the block normalmente, then ensure the newly created paragraph gets Word/OnlyOffice indentation
+        const prevIndent = (parent.attrs as { textIndent?: string | null }).textIndent ?? null;
+        const wasHeading = parent.type.name === "heading";
+        const splitOk = editor.commands.splitBlock();
+        if (!splitOk) return false;
+
+        if (preset && preset !== "none") {
+          // Clear any explicit "0em" override carried from the previous paragraph so the new paragraph indents automatically
+          editor.commands.updateAttributes("paragraph", { textIndent: null });
+        } else if (!wasHeading && prevIndent && prevIndent !== "0em") {
+          // In manual-tab mode, carry manual first-line indent to the next paragraph on Enter
+          editor.commands.updateAttributes("paragraph", { textIndent: prevIndent });
+        }
+        return true;
+      },
+    };
+  },
 });
 
 /**

@@ -134,6 +134,8 @@ interface ProjectStore {
   scheduleSave: (ref: DocumentRef) => void;
   /** Manually save the active (or specified) chapter immediately (used when autosave is off or on Ctrl+S). */
   saveChapterNow: (chapterId?: string) => Promise<void>;
+  /** Save a copy of the active chapter under a new chapter title or as a new project. */
+  saveChapterAs: (newTitle: string, asNewProject?: boolean) => Promise<void>;
   /** Flush any pending save immediately (beforeunload / chapter switch). */
   flushAutosave: () => void;
   /** Highlight a 1-based line number on the writing surface (or null to clear). */
@@ -906,6 +908,74 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
       set({
         revisionsByChapter: nextMap,
         chapters: st.chapters.map((c) => (c.id === targetCh.id ? { ...c, rev: nextRev } : c)),
+        autosave: {
+          dirty: false,
+          saving: false,
+          lastSavedAt: new Date().toISOString(),
+          status: "saved",
+        },
+      });
+    },
+
+    saveChapterAs: async (newTitle, asNewProject = false) => {
+      const st = get();
+      const adapter = st.adapter ?? storageLocal;
+      if (!st.project) return;
+      const targetCh =
+        st.chapters.find((c) => c.id === st.activeChapterId) ?? st.chapters[0];
+      if (!targetCh) return;
+
+      const cleanTitle = newTitle.trim() || `${targetCh.title} (Copy)`;
+      const clonedDoc = JSON.parse(JSON.stringify(targetCh.doc)) as typeof targetCh.doc;
+
+      if (asNewProject) {
+        const createdProj = await adapter.createProject({
+          title: cleanTitle,
+          cover: st.project.cover ?? { color: "#7c8bf5" },
+        });
+        const newBook = await adapter.createBook({
+          projectId: createdProj.id,
+          title: "Book One",
+        });
+        for (const ch of st.chapters) {
+          const chDoc =
+            ch.id === targetCh.id
+              ? clonedDoc
+              : (JSON.parse(JSON.stringify(ch.doc)) as typeof targetCh.doc);
+          await adapter.saveDocument({
+            id: createUlid(),
+            projectId: createdProj.id,
+            bookId: newBook.id,
+            title: ch.title,
+            doc: chDoc,
+            rev: 0,
+          });
+        }
+        await get().openProject(createdProj.id);
+        return;
+      }
+
+      let bookId = st.activeBookId ?? targetCh.bookId;
+      if (!bookId) {
+        const books = await adapter.listBooks(st.project.id);
+        bookId =
+          books[0]?.id ??
+          (await adapter.createBook({ projectId: st.project.id, title: "Book One" })).id;
+      }
+      const newChapterId = createUlid();
+      await adapter.saveDocument({
+        id: newChapterId,
+        projectId: st.project.id,
+        bookId,
+        title: cleanTitle,
+        doc: clonedDoc,
+        rev: 0,
+      });
+      const updatedChapters = await adapter.listChapters(bookId);
+      set({
+        activeBookId: bookId,
+        chapters: updatedChapters,
+        activeChapterId: newChapterId,
         autosave: {
           dirty: false,
           saving: false,

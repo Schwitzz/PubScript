@@ -1,5 +1,5 @@
 import { Node } from "@tiptap/core";
-import { ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
+import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
 import { SCENE_BREAK } from "../constants.js";
 
 /**
@@ -45,7 +45,7 @@ export const SceneBreakNode = Node.create({
  */
 export function SceneBreakComponent({ editor, node, selected }: ReactNodeViewProps) {
   return (
-    <div
+    <NodeViewWrapper
       className="ps-scene-break"
       data-selected={selected ? "" : undefined}
       data-break={node.attrs.break ?? "***"}
@@ -61,7 +61,7 @@ export function SceneBreakComponent({ editor, node, selected }: ReactNodeViewPro
       >
         {editor.isEditable ? "• • •" : ""}
       </button>
-    </div>
+    </NodeViewWrapper>
   );
 }
 
