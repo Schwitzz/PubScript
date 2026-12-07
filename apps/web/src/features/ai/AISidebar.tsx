@@ -5,6 +5,10 @@ import {
   AgentController,
   createIndexedDBPersistence,
   createInMemoryPersistence,
+  formatCraftReferencesForPrompt,
+  isSafeCraftUrl,
+  retrieveCraftResources,
+  type CraftResource,
 } from "@pubscript/ai";
 import {
   countTokens,
@@ -437,6 +441,8 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
   // Telemetry stats: tokens/sec (t/s) & last output token count
   const [tokensPerSec, setTokensPerSec] = useState<number | null>(null);
   const [lastOutputTokens, setLastOutputTokens] = useState<number>(0);
+  // Craft RAG references matched for each assistant reply
+  const [craftRefsByMsgId, setCraftRefsByMsgId] = useState<Record<string, CraftResource[]>>({});
 
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -792,9 +798,22 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
         .filter(Boolean)
         .join("\n\n");
 
-      const systemPromptWithLines = activeAgent.systemPrompt.includes("<<<SUGGESTION")
+      const baseSystemPrompt = activeAgent.systemPrompt.includes("<<<SUGGESTION")
         ? activeAgent.systemPrompt
         : `${activeAgent.systemPrompt}\n\n${LINE_SUGGESTION_PROMPT_RULES}`;
+
+      const craftMatches = s.enableCraftRag
+        ? retrieveCraftResources(promptText, {
+            role: activeAgent.role,
+            customResources: s.customCraftResources,
+            disabledResourceIds: s.disabledCraftResourceIds,
+            limit: 3,
+          })
+        : [];
+      const craftPromptBlock = formatCraftReferencesForPrompt(craftMatches);
+      const systemPromptWithLines = craftPromptBlock
+        ? `${baseSystemPrompt}\n\n${craftPromptBlock}`
+        : baseSystemPrompt;
 
       let assistantReply = "";
       let parsedSuggestions: ParsedLineSuggestion[] = [];
@@ -915,6 +934,10 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
         setThinkingStage("Formulating line-numbered suggestions…");
         await new Promise((r) => setTimeout(r, 400));
         assistantReply = fallback.replyText;
+        if (craftMatches.length > 0) {
+          const topRef = craftMatches[0]!.resource;
+          assistantReply += `\n\nCraft Tip: ${topRef.summary} See [${topRef.title}](${topRef.url}) (${topRef.creator}).`;
+        }
         parsedSuggestions = fallback.suggestions;
       }
 
@@ -941,10 +964,16 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
       }
 
       if (assistantReply) {
-        await aiStore.addMessage(sessionId, {
+        const savedMsg = await aiStore.addMessage(sessionId, {
           role: "assistant",
           content: assistantReply,
         });
+        if (craftMatches.length > 0 && savedMsg?.id) {
+          setCraftRefsByMsgId((prev) => ({
+            ...prev,
+            [savedMsg.id]: craftMatches.map((m) => m.resource),
+          }));
+        }
       }
 
       const elapsedSec = Math.max(0.08, (performance.now() - startTime) / 1000);
@@ -1139,7 +1168,9 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
   };
 
   const renderMessageWithLineLinks = (content: string) => {
-    const parts = content.split(/(Target text:\s*"[^"]+"|\[Line\s+\d+\])/gi);
+    const parts = content.split(
+      /(Target text:\s*"[^"]+"|\[Line\s+\d+\]|\[[^\]]+\]\(https?:\/\/[^\s)]+\))/gi,
+    );
     return parts.map((part, i) => {
       const mTarget = part.match(/^Target text:\s*"([^"]+)"$/i);
       if (mTarget) {
@@ -1175,6 +1206,26 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
             ¶ {num}
           </button>
         );
+      }
+      const mLink = part.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/i);
+      if (mLink) {
+        const label = mLink[1]!;
+        const url = mLink[2]!;
+        if (isSafeCraftUrl(url)) {
+          return (
+            <a
+              key={i}
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ps-ai-craft-link"
+              title={`Open external craft resource: ${url}`}
+            >
+              {label}
+              <span aria-hidden="true"> ↗</span>
+            </a>
+          );
+        }
       }
       return <span key={i}>{part}</span>;
     });
@@ -1473,6 +1524,30 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
                   <div className="ps-ai-msg-text">
                     {renderMessageWithLineLinks(m.content)}
                   </div>
+                  {m.role === "assistant" && (craftRefsByMsgId[m.id]?.length ?? 0) > 0 && (
+                    <div className="ps-ai-craft-refs" aria-label="Recommended writing craft resources">
+                      <div className="ps-ai-craft-refs-label">Craft Resources</div>
+                      <div className="ps-ai-craft-refs-list">
+                        {craftRefsByMsgId[m.id]!.map((ref) => (
+                          <a
+                            key={ref.id}
+                            href={ref.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="ps-ai-craft-card"
+                            title={`${ref.title} — ${ref.creator}`}
+                          >
+                            <span className="ps-ai-craft-kind">{ref.kind}</span>
+                            <span className="ps-ai-craft-card-body">
+                              <span className="ps-ai-craft-card-title">{ref.title}</span>
+                              <span className="ps-ai-craft-card-meta">{ref.creator}</span>
+                            </span>
+                            <span className="ps-ai-craft-ext" aria-hidden="true">↗</span>
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))
             )}

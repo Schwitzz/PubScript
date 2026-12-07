@@ -95,6 +95,21 @@ export type {
   ProviderAdapter,
 } from "./providers/types.js";
 
+// Writing Craft Local RAG (BM25 + curated open craft library, zero embedding model)
+export { BUILTIN_CRAFT_CATALOG } from "./craft-rag/catalog.js";
+export {
+  retrieveCraftResources,
+  formatCraftReferencesForPrompt,
+  isSafeCraftUrl,
+} from "./craft-rag/retriever.js";
+export type {
+  CraftResource,
+  CraftResourceKind,
+  CraftAgentRole,
+  CraftRetrievalOptions,
+  CraftRetrievalResult,
+} from "./craft-rag/types.js";
+
 // Errors
 export {
   ProviderError,

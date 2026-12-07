@@ -22,7 +22,13 @@ import {
   THEME_TOKENS,
   type ThemeId,
 } from "@pubscript/ui";
-import type { ProviderKind, ThinkingEffort } from "@pubscript/ai";
+import {
+  BUILTIN_CRAFT_CATALOG,
+  isSafeCraftUrl,
+  type CraftResourceKind,
+  type ProviderKind,
+  type ThinkingEffort,
+} from "@pubscript/ai";
 
 type SettingsTab = "appearance" | "writing" | "providers" | "agents" | "server";
 
@@ -125,6 +131,53 @@ export function Settings() {
     s.aiProviders.find((p) => p.id === selectedProviderId) ?? s.aiProviders[0]!;
   const currentAgent =
     s.aiAgents.find((a) => a.id === selectedAgentId) ?? s.aiAgents[0]!;
+
+  const addCraftResource = useSettings((st) => st.addCraftResource);
+  const deleteCraftResource = useSettings((st) => st.deleteCraftResource);
+  const toggleCraftResource = useSettings((st) => st.toggleCraftResource);
+  const setCraftResourceGroupEnabled = useSettings((st) => st.setCraftResourceGroupEnabled);
+  const [craftTitle, setCraftTitle] = useState("");
+  const [craftUrl, setCraftUrl] = useState("");
+  const [craftCreator, setCraftCreator] = useState("");
+  const [craftKind, setCraftKind] = useState<CraftResourceKind>("article");
+  const [craftTopics, setCraftTopics] = useState("");
+  const [craftSummary, setCraftSummary] = useState("");
+  const [craftCatalogOpen, setCraftCatalogOpen] = useState(false);
+  const [craftFilter, setCraftFilter] = useState("");
+
+  const handleAddCraftResource = () => {
+    const title = craftTitle.trim();
+    const url = craftUrl.trim();
+    if (!title) {
+      toast.warning("Enter a title for the craft resource.");
+      return;
+    }
+    if (!isSafeCraftUrl(url)) {
+      toast.warning("Enter a valid http:// or https:// URL.");
+      return;
+    }
+    const topics = craftTopics
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean);
+    addCraftResource({
+      title,
+      url,
+      creator: craftCreator.trim() || "Personal Bookmark",
+      kind: craftKind,
+      topics: topics.length > 0 ? topics : ["writing craft"],
+      roles: ["editor", "reader", "publisher", "co-author"],
+      summary:
+        craftSummary.trim() ||
+        `Author-curated writing craft reference on ${topics.join(", ") || title}.`,
+    });
+    setCraftTitle("");
+    setCraftUrl("");
+    setCraftCreator("");
+    setCraftTopics("");
+    setCraftSummary("");
+    toast.success(`Added "${title}" to your Craft RAG library.`);
+  };
 
   const activeThemeDefaultText =
     THEME_TOKENS[s.theme]?.css["--ps-text"] ?? "#e6e8ee";
@@ -1134,6 +1187,277 @@ export function Settings() {
                 onChange={(e) => updateAgent(currentAgent.id, { systemPrompt: e.target.value })}
                 placeholder="System instructions for this agent role…"
               />
+            </div>
+          </div>
+
+          {/* Writing Craft Local RAG Library */}
+          <div className="ps-settings-card" style={{ marginTop: 18 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+              <div>
+                <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <span>Writing Craft Library (Local RAG)</span>
+                  <Badge variant={s.enableCraftRag ? "success" : "neutral"}>
+                    {`${BUILTIN_CRAFT_CATALOG.filter((r) => !s.disabledCraftResourceIds.includes(r.id)).length}/${BUILTIN_CRAFT_CATALOG.length} built-in · ${s.customCraftResources.filter((r) => !s.disabledCraftResourceIds.includes(r.id)).length}/${s.customCraftResources.length} custom active`}
+                  </Badge>
+                </div>
+                <div className="ps-settings-desc" style={{ marginTop: 3 }}>
+                  Grounds AI agents with verified open writing videos, lectures, podcasts, and guides using fast local BM25 retrieval (no embedding model or web access required).
+                </div>
+              </div>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={s.enableCraftRag}
+                  onChange={(e) => set({ enableCraftRag: e.target.checked })}
+                />
+                <span style={{ fontSize: 13, fontWeight: 600 }}>
+                  {s.enableCraftRag ? "Enabled" : "Disabled"}
+                </span>
+              </label>
+            </div>
+
+            <div className="ps-settings-grid-2" style={{ marginTop: 12 }}>
+              <Input
+                label="Resource Title"
+                value={craftTitle}
+                onChange={(e) => setCraftTitle(e.target.value)}
+                placeholder="e.g. Writing Dialogue With Subtext"
+              />
+              <Input
+                label="URL (https://...)"
+                value={craftUrl}
+                onChange={(e) => setCraftUrl(e.target.value)}
+                placeholder="https://youtube.com/watch?v=..."
+              />
+              <Input
+                label="Creator / Source"
+                value={craftCreator}
+                onChange={(e) => setCraftCreator(e.target.value)}
+                placeholder="e.g. Brandon Sanderson, Reedsy, Podcast"
+              />
+              <Select
+                label="Resource Type"
+                value={craftKind}
+                onChange={(e) => setCraftKind(e.target.value as CraftResourceKind)}
+                options={[
+                  { value: "video", label: "Video" },
+                  { value: "course", label: "Course" },
+                  { value: "article", label: "Article / Blog" },
+                  { value: "podcast", label: "Podcast" },
+                  { value: "book", label: "Open Book / Guide" },
+                ]}
+              />
+            </div>
+
+            <div className="ps-field" style={{ marginTop: 8 }}>
+              <Input
+                label="Topics (comma-separated)"
+                value={craftTopics}
+                onChange={(e) => setCraftTopics(e.target.value)}
+                placeholder="e.g. dialogue, subtext, pacing, show don't tell"
+              />
+            </div>
+
+            <div className="ps-field" style={{ marginBottom: 10 }}>
+              <label className="ps-field-label">Key Principle / Summary (indexed by RAG)</label>
+              <textarea
+                className="ps-input"
+                rows={2}
+                value={craftSummary}
+                onChange={(e) => setCraftSummary(e.target.value)}
+                placeholder="1–2 sentences summarizing the writing advice so AI agents know when to cite it…"
+              />
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "flex-end" }}>
+              <Button variant="primary" size="sm" onClick={handleAddCraftResource}>
+                + Add Custom Craft Resource
+              </Button>
+            </div>
+
+            {s.customCraftResources.length > 0 && (
+              <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 6 }}>
+                <div className="ps-field-label">Your Custom Craft Bookmarks</div>
+                {s.customCraftResources.map((item) => {
+                  const enabled = !s.disabledCraftResourceIds.includes(item.id);
+                  return (
+                    <div
+                      key={item.id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 10,
+                        padding: "8px 10px",
+                        borderRadius: 8,
+                        background: "var(--ps-surface-2)",
+                        border: "1px solid var(--ps-border)",
+                        opacity: enabled ? 1 : 0.55,
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={enabled}
+                        aria-label={`Toggle ${item.title}`}
+                        onChange={() => toggleCraftResource(item.id)}
+                        style={{ flexShrink: 0, cursor: "pointer" }}
+                      />
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                          <Badge variant="accent">{item.kind}</Badge>
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="ps-ai-craft-link"
+                            style={{ fontSize: 13 }}
+                          >
+                            {item.title} ↗
+                          </a>
+                          <span style={{ fontSize: 11.5, color: "var(--ps-text-muted)" }}>
+                            · {item.creator}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 12, color: "var(--ps-text-muted)", marginTop: 3 }}>
+                          {item.summary}
+                        </div>
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          deleteCraftResource(item.id);
+                          toast.info(`Removed "${item.title}"`);
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Toggleable Built-In Sources Browser */}
+            <div style={{ marginTop: 16, paddingTop: 12, borderTop: "1px solid var(--ps-border)" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setCraftCatalogOpen((v) => !v)}
+                >
+                  {craftCatalogOpen
+                    ? "Hide Built-In Craft Sources"
+                    : `Manage Built-In Sources (${BUILTIN_CRAFT_CATALOG.filter((r) => !s.disabledCraftResourceIds.includes(r.id)).length}/${BUILTIN_CRAFT_CATALOG.length} active)`}
+                </Button>
+                {craftCatalogOpen && (
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        setCraftResourceGroupEnabled(
+                          BUILTIN_CRAFT_CATALOG.map((r) => r.id),
+                          true,
+                        )
+                      }
+                    >
+                      Enable All
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        setCraftResourceGroupEnabled(
+                          BUILTIN_CRAFT_CATALOG.map((r) => r.id),
+                          false,
+                        )
+                      }
+                    >
+                      Disable All
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              {craftCatalogOpen && (
+                <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+                  <input
+                    type="search"
+                    className="ps-input"
+                    placeholder="Filter built-in sources by title, creator, or topic…"
+                    value={craftFilter}
+                    onChange={(e) => setCraftFilter(e.target.value)}
+                  />
+                  <div
+                    style={{
+                      maxHeight: 340,
+                      overflowY: "auto",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 5,
+                      paddingRight: 4,
+                    }}
+                  >
+                    {BUILTIN_CRAFT_CATALOG.filter((item) => {
+                      const q = craftFilter.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        item.title.toLowerCase().includes(q) ||
+                        item.creator.toLowerCase().includes(q) ||
+                        item.kind.toLowerCase().includes(q) ||
+                        item.topics.some((t) => t.toLowerCase().includes(q))
+                      );
+                    }).map((item) => {
+                      const enabled = !s.disabledCraftResourceIds.includes(item.id);
+                      return (
+                        <label
+                          key={item.id}
+                          style={{
+                            display: "flex",
+                            alignItems: "flex-start",
+                            gap: 9,
+                            padding: "7px 10px",
+                            borderRadius: 8,
+                            background: "var(--ps-surface-2)",
+                            border: "1px solid var(--ps-border)",
+                            cursor: "pointer",
+                            opacity: enabled ? 1 : 0.52,
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={enabled}
+                            onChange={() => toggleCraftResource(item.id)}
+                            style={{ marginTop: 3, flexShrink: 0 }}
+                          />
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <Badge variant="neutral">{item.kind}</Badge>
+                              <a
+                                href={item.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="ps-ai-craft-link"
+                                style={{ fontSize: 12.5 }}
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {item.title} ↗
+                              </a>
+                              <span style={{ fontSize: 11, color: "var(--ps-text-muted)" }}>
+                                · {item.creator}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: 11.5, color: "var(--ps-text-muted)", marginTop: 2 }}>
+                              {item.summary}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

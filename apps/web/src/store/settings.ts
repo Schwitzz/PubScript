@@ -7,7 +7,12 @@ import {
   THEME_TOKENS,
   type ThemeId,
 } from "@pubscript/ui";
-import { discoverLocalProviders, type ProviderKind, type ThinkingEffort } from "@pubscript/ai";
+import {
+  discoverLocalProviders,
+  type CraftResource,
+  type ProviderKind,
+  type ThinkingEffort,
+} from "@pubscript/ai";
 import { createUlid } from "@pubscript/core";
 
 export type Density = "compact" | "comfortable";
@@ -350,6 +355,10 @@ export interface AppSettings {
   activeModel: string;
   aiAgents: AIAgentConfig[];
   activeAgentId: string;
+  // Writing Craft Local RAG
+  enableCraftRag: boolean;
+  customCraftResources: CraftResource[];
+  disabledCraftResourceIds: string[];
   // Local / Self-Hosted Server & Startup Settings
   serverEnabled: boolean;
   serverHost: string;
@@ -390,6 +399,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   activeModel: DEFAULT_AI_PROVIDERS[0]!.defaultModel,
   aiAgents: DEFAULT_AI_AGENTS,
   activeAgentId: DEFAULT_AI_AGENTS[0]!.id,
+  // Writing Craft Local RAG
+  enableCraftRag: true,
+  customCraftResources: [],
+  disabledCraftResourceIds: [],
   // Local / Self-Hosted Server & Startup Settings
   serverEnabled: true,
   serverHost: "127.0.0.1",
@@ -436,6 +449,16 @@ function loadSettings(): AppSettings {
           ? parsed.aiProviders
           : DEFAULT_AI_PROVIDERS,
       aiAgents,
+      enableCraftRag:
+        typeof parsed.enableCraftRag === "boolean"
+          ? parsed.enableCraftRag
+          : DEFAULT_SETTINGS.enableCraftRag,
+      customCraftResources: Array.isArray(parsed.customCraftResources)
+        ? parsed.customCraftResources
+        : [],
+      disabledCraftResourceIds: Array.isArray(parsed.disabledCraftResourceIds)
+        ? parsed.disabledCraftResourceIds.filter((id): id is string => typeof id === "string")
+        : [],
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -451,6 +474,10 @@ export interface SettingsStore extends AppSettings {
   updateAgent: (id: string, patch: Partial<AIAgentConfig>) => void;
   addAgent: (agent: Omit<AIAgentConfig, "id">) => AIAgentConfig;
   deleteAgent: (id: string) => void;
+  addCraftResource: (resource: Omit<CraftResource, "id" | "custom">) => CraftResource;
+  deleteCraftResource: (id: string) => void;
+  toggleCraftResource: (id: string) => void;
+  setCraftResourceGroupEnabled: (ids: string[], enabled: boolean) => void;
   probeProviderModels: (providerId?: string) => Promise<string[]>;
   reset: () => void;
 }
@@ -566,6 +593,40 @@ export const useSettings = create<SettingsStore>((set, get) => {
       const nextActiveId =
         get().activeAgentId === id ? remaining[0]!.id : get().activeAgentId;
       get().set({ aiAgents: remaining, activeAgentId: nextActiveId });
+    },
+    addCraftResource: (input) => {
+      const created: CraftResource = {
+        ...input,
+        id: `craft-${createUlid().slice(-8).toLowerCase()}`,
+        custom: true,
+      };
+      get().set({
+        customCraftResources: [created, ...get().customCraftResources],
+      });
+      return created;
+    },
+    deleteCraftResource: (id) => {
+      get().set({
+        customCraftResources: get().customCraftResources.filter((r) => r.id !== id),
+        disabledCraftResourceIds: get().disabledCraftResourceIds.filter((d) => d !== id),
+      });
+    },
+    toggleCraftResource: (id) => {
+      const current = get().disabledCraftResourceIds;
+      const isDisabled = current.includes(id);
+      get().set({
+        disabledCraftResourceIds: isDisabled
+          ? current.filter((d) => d !== id)
+          : [...current, id],
+      });
+    },
+    setCraftResourceGroupEnabled: (ids, enabled) => {
+      const current = new Set(get().disabledCraftResourceIds);
+      for (const id of ids) {
+        if (enabled) current.delete(id);
+        else current.add(id);
+      }
+      get().set({ disabledCraftResourceIds: [...current] });
     },
     probeProviderModels: async (providerId) => {
       const state = get();

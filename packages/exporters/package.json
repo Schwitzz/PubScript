@@ -1,6 +1,6 @@
 {
   "name": "@pubscript/exporters",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "Format-agnostic export engine for PubScript projects (Markdown, HTML, EPUB, DOCX, ODT, PDF).",
   "main": "./src/index.ts",

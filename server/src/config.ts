@@ -54,5 +54,5 @@ export const config: ServerConfig = {
   origin: env("PUBSCRIPT_ORIGIN", "http://localhost:5173"),
   adminEmail: env("PUBSCRIPT_ADMIN_EMAIL", "admin@pubscript.local"),
   tokenTtl: envInt("PUBSCRIPT_TOKEN_TTL", 60 * 60 * 24 * 30),
-  version: env("PUBSCRIPT_VERSION", "0.2.0"),
+  version: env("PUBSCRIPT_VERSION", "0.2.1"),
 };
