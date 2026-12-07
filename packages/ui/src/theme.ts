@@ -326,6 +326,6 @@ export function applyDensity(density: "compact" | "comfortable"): void {
   const root = typeof document !== "undefined" ? document.documentElement : undefined;
   if (!root) return;
   root.dataset.density = density;
-  root.style.setProperty("--ps-density", density === "compact" ? "8px" : "14px");
-  root.style.setProperty("--ps-topbar-h", density === "compact" ? "40px" : "48px");
+  root.style.setProperty("--ps-density", density === "compact" ? "10px" : "14px");
+  root.style.setProperty("--ps-topbar-h", density === "compact" ? "44px" : "52px");
 }

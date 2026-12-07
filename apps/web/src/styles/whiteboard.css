@@ -350,3 +350,13 @@
   gap: 8px;
   padding: 0 16px 16px;
 }
+
+@media (max-width: 1024px) {
+  .wf {
+    padding: 14px 14px 58px;
+  }
+  .wf__header {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+}

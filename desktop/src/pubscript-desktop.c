@@ -193,7 +193,7 @@ int main(int argc, char *argv[]) {
 
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--version") == 0) {
-      printf("PubScript Desktop 0.1.0\n");
+      printf("PubScript Desktop 0.2.0\n");
       stop_server();
       return 0;
     }

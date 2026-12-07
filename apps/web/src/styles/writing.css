@@ -431,35 +431,50 @@
   text-underline-offset: 3px;
 }
 
-/* Mobile-fixed writing pane for standard phone screens (Issue #1) */
-@media (max-width: 768px) {
+/* Responsive writing pane for tablets, foldables (Pixel 11 Pro Fold), and phones */
+@media (max-width: 1024px) {
   .ps-writing-slot,
   .ps-writing,
   .ps-writing-body {
-    width: 100vw;
+    width: 100%;
     max-width: 100vw;
     overflow-x: hidden;
   }
+  .ps-writing-toolbar {
+    padding: 6px 10px;
+    gap: 4px;
+  }
   .ps-editor-scroll {
-    padding: 14px 16px 68px !important;
-    width: 100% !important;
-    max-width: 100vw !important;
-    overflow-x: hidden !important;
+    width: 100%;
+    max-width: 100vw;
+    overflow-x: hidden;
     box-sizing: border-box;
   }
+  .ps-editor-writing {
+    padding: 24px 20px 80px;
+  }
+  .ps-writing-status {
+    padding: 6px 14px 54px;
+    font-size: 11.5px;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+}
+
+@media (max-width: 768px) {
   .ps-editor-writing {
     width: 100% !important;
     max-width: 100% !important;
     margin: 0 !important;
+    padding: 18px 16px 84px;
   }
   .ps-editor .ProseMirror {
     word-break: break-word;
     overflow-wrap: anywhere;
   }
   .ps-writing-status {
-    padding: 6px 12px 50px;
+    padding: 6px 12px 54px;
     font-size: 11px;
-    flex-wrap: wrap;
     gap: 8px;
   }
 }

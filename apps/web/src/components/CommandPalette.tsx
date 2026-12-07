@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useProjectStore } from "../store/project-store.js";
 import type { NavItem } from "./Sidebar.js";
 import type { Entity } from "@pubscript/core";
+import { NavIcon, type NavIconName } from "./Icons.js";
 
 export interface CommandPaletteProps {
   open: boolean;
@@ -29,7 +30,7 @@ function entitySnippet(e: Entity): string {
 }
 
 type PaletteEntry =
-  | { kind: "command"; item: { id: string; label: string; icon: string; path: string; kbd: string } }
+  | { kind: "command"; item: { id: string; label: string; icon: string; iconName?: NavIconName; path: string; kbd: string } }
   | { kind: "chapter"; item: { id: string; title: string } }
   | { kind: "entity"; item: Entity };
 
@@ -46,6 +47,7 @@ export function CommandPalette({ open, onClose, nav }: CommandPaletteProps) {
         id: n.to,
         label: n.label,
         icon: n.icon,
+        ...(n.iconName ? { iconName: n.iconName } : {}),
         path: n.to,
         kbd: "",
       })),
@@ -167,7 +169,9 @@ export function CommandPalette({ open, onClose, nav }: CommandPaletteProps) {
                         onClick={() => run(c)}
                         onMouseEnter={() => setActive(idx)}
                       >
-                        <span className="ps-command-icon">{c.icon}</span>
+                        <span className="ps-command-icon" style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                          {c.iconName ? <NavIcon name={c.iconName} size={16} /> : c.icon}
+                        </span>
                         <span style={{ flex: 1, textAlign: "left" }}>{c.label}</span>
                         <span className="ps-command-kbd">{c.path}</span>
                       </button>

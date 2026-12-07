@@ -392,3 +392,28 @@
 .plot__template--type {
   justify-content: center;
 }
+
+@media (hover: none) {
+  .plot__delete {
+    opacity: 0.75;
+  }
+}
+
+@media (max-width: 1024px) {
+  .plot {
+    padding: 16px 16px 64px;
+    overflow-y: auto;
+  }
+  .plot__header {
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+}
+
+@media (max-width: 900px) {
+  .plot__board {
+    grid-template-columns: 1fr;
+    overflow-x: visible;
+    overflow-y: visible;
+  }
+}

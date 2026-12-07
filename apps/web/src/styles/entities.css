@@ -477,20 +477,6 @@
   color: var(--ps-text);
 }
 
-.ps-icon-btn {
-  border: none;
-  background: none;
-  font-size: 22px;
-  line-height: 1;
-  cursor: pointer;
-  color: var(--ps-text-muted);
-  padding: 0 4px;
-}
-
-.ps-icon-btn:hover {
-  color: var(--ps-text);
-}
-
 /* ---- Relationship section + map ---- */
 .ps-relationship-section {
   margin-top: 8px;
@@ -783,4 +769,36 @@
 .ps-consistency-open:hover {
   border-color: var(--ps-accent);
   color: var(--ps-accent);
+}
+
+/* ---- Responsive Entities View (Foldables, Tablets, Phones) ---- */
+@media (max-width: 1024px) {
+  .ps-entities-pinned-header {
+    padding: 12px 16px 10px;
+  }
+  .ps-entities-main {
+    padding: 14px 16px 84px;
+  }
+  .ps-entity-editor {
+    position: fixed;
+    top: var(--ps-topbar-h);
+    right: 0;
+    bottom: 0;
+    width: min(460px, 94vw);
+    z-index: 210;
+    box-shadow: -14px 0 40px rgba(0, 0, 0, 0.48);
+  }
+  .ps-entity-tabs {
+    overflow-x: auto;
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  .ps-entity-fields {
+    grid-template-columns: 1fr;
+  }
+  .ps-entity-search-input {
+    min-width: 0;
+  }
 }

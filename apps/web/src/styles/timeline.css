@@ -190,16 +190,16 @@
   line-height: 1.45;
 }
 
-.timeline__act-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 12px;
-  background: var(--ps-accent);
-  color: var(--ps-accent-contrast);
-  font-size: 12px;
-  font-weight: 700;
+@media (max-width: 1024px) {
+  .timeline__filters {
+    padding: 12px;
+    gap: 10px;
+  }
+  .timeline__filter-label > .ps-input,
+  .timeline__filter-label > select {
+    min-width: 160px;
+  }
+  .timeline__flow {
+    padding-bottom: 64px;
+  }
 }

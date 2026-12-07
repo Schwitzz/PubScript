@@ -18,92 +18,150 @@ import { Settings } from "./routes/Settings.js";
 import { Admin } from "./routes/Admin.js";
 
 const NAV = [
-  { to: "/", label: "Write", icon: "✎", end: true },
-  { to: "/characters", label: "Entities", icon: "👥", end: false },
-  { to: "/plot", label: "Plot", icon: "🗺", end: false },
-  { to: "/timeline", label: "Timeline", icon: "📅", end: false },
-  { to: "/whiteboard", label: "Whiteboard", icon: "🧩", end: false },
-  { to: "/projects", label: "Projects", icon: "📁", end: false },
-  { to: "/settings", label: "Settings", icon: "⚙", end: false },
-  { to: "/admin", label: "Admin", icon: "🛠", end: false },
+  { to: "/", label: "Write", icon: "✎", iconName: "write" as const, section: "studio" as const, end: true },
+  { to: "/characters", label: "Entities", icon: "👥", iconName: "entities" as const, section: "studio" as const, end: false },
+  { to: "/plot", label: "Plot", icon: "🗺", iconName: "plot" as const, section: "studio" as const, end: false },
+  { to: "/timeline", label: "Timeline", icon: "📅", iconName: "timeline" as const, section: "studio" as const, end: false },
+  { to: "/whiteboard", label: "Whiteboard", icon: "🧩", iconName: "whiteboard" as const, section: "studio" as const, end: false },
+  { to: "/projects", label: "Projects", icon: "📁", iconName: "projects" as const, section: "workspace" as const, end: false },
+  { to: "/settings", label: "Settings", icon: "⚙", iconName: "settings" as const, section: "workspace" as const, end: false },
+  { to: "/admin", label: "Admin", icon: "🛠", iconName: "admin" as const, section: "workspace" as const, end: false },
 ];
+
+const COMPACT_MEDIA_QUERY = "(max-width: 1024px)";
+
+function getIsCompactViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  if (typeof window.matchMedia === "function") {
+    return window.matchMedia(COMPACT_MEDIA_QUERY).matches;
+  }
+  return window.innerWidth <= 1024;
+}
 
 export default function App() {
   const location = useLocation();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [isMobile, setIsMobile] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false;
-    const cookieMobile =
-      typeof document !== "undefined" && document.cookie.includes("ps_client_device=mobile");
-    const uaMobile =
-      typeof navigator !== "undefined" &&
-      /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(
-        navigator.userAgent,
-      );
-    return cookieMobile || uaMobile || window.innerWidth <= 768;
-  });
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(getIsCompactViewport);
 
   const navCollapsed = useSettings((s) => s.navCollapsed);
   const aiSidebarOpen = useSettings((s) => s.aiSidebarOpen);
   const focusMode = useSettings((s) => s.focusMode);
   const setSettings = useSettings((s) => s.set);
 
-  // Detect mobile viewport changes + server ps_client_device cookie
+  // Synchronize responsive drawer mode strictly with CSS @media (max-width: 1024px).
+  // This prevents User-Agent sniffing from diverging from viewport width on foldables
+  // (e.g. Pixel 11 Pro Fold unfolded) and tablets.
   useEffect(() => {
-    const updateMobile = () => {
-      const cookieMobile =
-        typeof document !== "undefined" && document.cookie.includes("ps_client_device=mobile");
-      const uaMobile =
-        typeof navigator !== "undefined" &&
-        /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(
-          navigator.userAgent,
-        );
-      setIsMobile(cookieMobile || uaMobile || window.innerWidth <= 768);
+    if (typeof window === "undefined") return;
+    if (typeof window.matchMedia === "function") {
+      const mql = window.matchMedia(COMPACT_MEDIA_QUERY);
+      const onChange = (e: MediaQueryListEvent) => {
+        setIsCompactViewport(e.matches);
+        if (!e.matches) setDrawerOpen(false);
+      };
+      setIsCompactViewport(mql.matches);
+      mql.addEventListener("change", onChange);
+      return () => mql.removeEventListener("change", onChange);
+    }
+    const onResize = () => {
+      const compact = window.innerWidth <= 1024;
+      setIsCompactViewport(compact);
+      if (!compact) setDrawerOpen(false);
     };
-    updateMobile();
-    window.addEventListener("resize", updateMobile);
-    return () => window.removeEventListener("resize", updateMobile);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  // Automatically close the mobile navigation drawer when navigating to a route
+  // Automatically close the slide-over navigation drawer when navigating to a route
   useEffect(() => {
-    setMobileNavOpen(false);
+    setDrawerOpen(false);
   }, [location.pathname]);
 
+  // Close the slide-over navigation drawer on Escape
   useEffect(() => {
+    if (!drawerOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && typeof e.key === "string" && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setPaletteOpen((o) => !o);
+      if (e.key === "Escape") {
+        setDrawerOpen(false);
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, []);
+  }, [drawerOpen]);
+
+  const handleToggleSidebar = () => {
+    if (isCompactViewport) {
+      setDrawerOpen((o) => !o);
+    } else {
+      setSettings({ navCollapsed: !navCollapsed });
+    }
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && typeof e.key === "string") {
+        const key = e.key.toLowerCase();
+        if (key === "k") {
+          e.preventDefault();
+          setPaletteOpen((o) => !o);
+        } else if (key === "b" && !e.shiftKey && !e.altKey) {
+          // Only intercept Ctrl/Cmd+B for sidebar when not inside an editable input/ProseMirror
+          const target = e.target as HTMLElement | null;
+          const inEditor =
+            target?.isContentEditable ||
+            target?.tagName === "INPUT" ||
+            target?.tagName === "TEXTAREA" ||
+            target?.closest(".ProseMirror");
+          if (!inEditor) {
+            e.preventDefault();
+            if (isCompactViewport) {
+              setDrawerOpen((o) => !o);
+            } else {
+              setSettings({ navCollapsed: !useSettings.getState().navCollapsed });
+            }
+          }
+        }
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [isCompactViewport, setSettings]);
+
+  const sidebarVisible = isCompactViewport ? drawerOpen : !navCollapsed;
 
   return (
     <AuthGate>
       <div
-        className={`ps-app${navCollapsed ? " is-nav-collapsed" : ""}${aiSidebarOpen ? " is-ai-open" : ""}${focusMode ? " is-focus-mode" : ""}${isMobile ? " is-mobile" : ""}${mobileNavOpen ? " is-mobile-nav-open" : ""}`}
-        data-mobile={isMobile ? "true" : "false"}
+        className={`ps-app${navCollapsed ? " is-nav-collapsed" : ""}${aiSidebarOpen ? " is-ai-open" : ""}${focusMode ? " is-focus-mode" : ""}${isCompactViewport ? " is-mobile" : ""}${drawerOpen ? " is-mobile-nav-open" : ""}`}
+        data-mobile={isCompactViewport ? "true" : "false"}
       >
         <SplashScreen />
-        {mobileNavOpen && (
-          <div
-            className="ps-mobile-nav-backdrop"
-            onClick={() => setMobileNavOpen(false)}
-            aria-hidden="true"
-          />
-        )}
-        <Sidebar nav={NAV} isMobile={isMobile} />
+        <div
+          className="ps-mobile-nav-backdrop"
+          onClick={() => setDrawerOpen(false)}
+          aria-hidden="true"
+        />
+        <Sidebar
+          nav={NAV}
+          isDrawerMode={isCompactViewport}
+          isOpen={sidebarVisible}
+          onClose={() => {
+            if (isCompactViewport) {
+              setDrawerOpen(false);
+            } else {
+              setSettings({ navCollapsed: true });
+            }
+          }}
+        />
         <Topbar
+          sidebarOpen={sidebarVisible}
           onOpenPalette={() => setPaletteOpen(true)}
           onOpenExport={() => setExportOpen(true)}
           onOpenImport={() => setImportOpen(true)}
-          onToggleMobileNav={() => setMobileNavOpen((o) => !o)}
+          onToggleSidebar={handleToggleSidebar}
         />
         <div className="ps-workspace-row">
           <main className="ps-main">
@@ -132,16 +190,16 @@ export default function App() {
           )}
         </div>
 
-        {/* Dedicated bottom-of-screen AI home bar for mobile devices */}
-        {isMobile && !aiSidebarOpen && (
+        {/* Dedicated bottom-of-screen AI launch bar for compact/mobile viewports */}
+        {isCompactViewport && !aiSidebarOpen && (
           <div className="ps-mobile-ai-bar">
             <button
               type="button"
               className="ps-mobile-ai-bar-btn"
               onClick={() => setSettings({ aiSidebarOpen: true })}
             >
-              <span>✨ AI Studio · Chat, Inline Edits &amp; Notes</span>
-              <span style={{ fontSize: 11, opacity: 0.85 }}>▲ Open</span>
+              <span className="ps-mobile-ai-bar-label">AI Studio · Chat, Inline Edits &amp; Notes</span>
+              <span className="ps-mobile-ai-bar-pill">Open</span>
             </button>
           </div>
         )}

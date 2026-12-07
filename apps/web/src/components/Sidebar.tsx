@@ -2,17 +2,29 @@ import { NavLink, useNavigate } from "react-router-dom";
 import { toast } from "@pubscript/ui";
 import { useProjectStore } from "../store/project-store.js";
 import { useSettings } from "../store/settings.js";
+import {
+  BookIcon,
+  CloseIcon,
+  HistoryIcon,
+  NavIcon,
+  PanelLeftCloseIcon,
+  type NavIconName,
+} from "./Icons.js";
 
 export interface NavItem {
   to: string;
   label: string;
   icon: string;
+  iconName?: NavIconName;
+  section?: "studio" | "workspace";
   end?: boolean;
 }
 
 export interface SidebarProps {
   nav: NavItem[];
-  isMobile?: boolean;
+  isDrawerMode?: boolean;
+  isOpen?: boolean;
+  onClose?: () => void;
 }
 
 /** A minimal view of a chapter document for word counting. */
@@ -43,13 +55,18 @@ function formatRevTime(iso: string): string {
   try {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return "";
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   } catch {
     return "";
   }
 }
 
-export function Sidebar({ nav, isMobile = false }: SidebarProps) {
+export function Sidebar({
+  nav,
+  isDrawerMode = false,
+  isOpen = true,
+  onClose,
+}: SidebarProps) {
   const navigate = useNavigate();
   const projects = useProjectStore((s) => s.projects);
   const project = useProjectStore((s) => s.project);
@@ -58,20 +75,17 @@ export function Sidebar({ nav, isMobile = false }: SidebarProps) {
   const activeChapterId = useProjectStore((s) => s.activeChapterId);
   const revisionsByChapter = useProjectStore((s) => s.revisionsByChapter);
   const restoreRevision = useProjectStore((s) => s.restoreRevision);
-  const navCollapsed = useSettings((s) => s.navCollapsed);
   const autoSave = useSettings((s) => s.autoSave);
-  const setSettings = useSettings((s) => s.set);
 
-  // On mobile devices (Issue #8), the left sidebar is always icons-only.
-  const collapsed = isMobile || navCollapsed;
-
-  const title = project?.title ?? "Untitled project";
   const wordCount = totalWords(chapters);
   const activeChapter =
     chapters.find((c) => c.id === activeChapterId) ?? chapters[0] ?? null;
   const activeRevisions = activeChapter
     ? (revisionsByChapter[activeChapter.id] ?? [])
     : [];
+
+  const studioNav = nav.filter((item) => item.section !== "workspace");
+  const workspaceNav = nav.filter((item) => item.section === "workspace");
 
   const handleSelectProject = async (id: string) => {
     if (!id || id === project?.id) return;
@@ -90,59 +104,65 @@ export function Sidebar({ nav, isMobile = false }: SidebarProps) {
     }
   };
 
+  const renderNavLink = (item: NavItem) => (
+    <NavLink
+      key={item.to}
+      to={item.to}
+      end={item.end ?? false}
+      title={item.label}
+      className={({ isActive }) => `ps-nav-item${isActive ? " is-active" : ""}`}
+    >
+      <span className="ps-nav-icon">
+        {item.iconName ? <NavIcon name={item.iconName} size={17} /> : item.icon}
+      </span>
+      <span className="ps-nav-label">{item.label}</span>
+    </NavLink>
+  );
+
   return (
-    <aside className={`ps-sidebar${collapsed ? " is-collapsed" : ""}`}>
+    <aside
+      className={`ps-sidebar${isOpen ? " is-open" : " is-hidden"}`}
+      aria-label="Primary navigation"
+      aria-hidden={!isOpen}
+    >
       <div className="ps-sidebar-header">
-        <div
+        <button
+          type="button"
           className="ps-logo"
-          onClick={() => navigate("/")}
-          style={{ cursor: "pointer" }}
-          title="PubScript"
+          onClick={() => {
+            navigate("/");
+            if (isDrawerMode) onClose?.();
+          }}
+          title="PubScript Home"
         >
           <img
             src="/logo.svg"
-            alt="PubScript"
-            className="ps-sidebar-logo-only"
+            alt=""
+            className="ps-sidebar-logo-mark"
           />
-        </div>
-        {!isMobile && (
+          <span className="ps-logo-wordmark">PubScript</span>
+        </button>
+
+        {onClose && (
           <button
             type="button"
             className="ps-sidebar-toggle"
-            title={collapsed ? "Expand navigation sidebar" : "Collapse navigation sidebar (icons only)"}
-            aria-label={collapsed ? "Expand navigation sidebar" : "Collapse navigation sidebar"}
-            aria-expanded={!collapsed}
-            onClick={() => setSettings({ navCollapsed: !navCollapsed })}
+            title={isDrawerMode ? "Close navigation menu" : "Hide sidebar"}
+            aria-label={isDrawerMode ? "Close navigation menu" : "Hide sidebar"}
+            onClick={onClose}
           >
-            {collapsed ? "»" : "«"}
+            {isDrawerMode ? <CloseIcon size={16} /> : <PanelLeftCloseIcon size={16} />}
           </button>
         )}
       </div>
 
-      {!collapsed && <div className="ps-nav-section-title">Project</div>}
-      {collapsed ? (
-        <label
-          className="ps-nav-item ps-project-switcher-collapsed"
-          title={`Select Project — Current: ${title} (${chapters.length} chapters · ${wordCount.toLocaleString()} words)`}
-        >
-          <span className="ps-nav-icon">📖</span>
-          <select
-            aria-label="Select Project"
-            className="ps-project-switcher-native-overlay"
-            value={project?.id ?? ""}
-            onChange={(e) => void handleSelectProject(e.target.value)}
-          >
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.title}
-              </option>
-            ))}
-          </select>
-        </label>
-      ) : (
+      <div className="ps-sidebar-scroll">
+        <div className="ps-nav-section-title">Project</div>
         <div className="ps-sidebar-project-box">
           <div className="ps-sidebar-project-row">
-            <span className="ps-nav-icon">📖</span>
+            <span className="ps-sidebar-project-icon">
+              <BookIcon size={15} />
+            </span>
             <select
               aria-label="Select Project"
               className="ps-select ps-sidebar-project-select"
@@ -157,76 +177,81 @@ export function Sidebar({ nav, isMobile = false }: SidebarProps) {
             </select>
           </div>
           <div className="ps-sidebar-project-meta">
-            {chapters.length} chapter{chapters.length === 1 ? "" : "s"} · {wordCount.toLocaleString()} words
-          </div>
-        </div>
-      )}
-
-      {!collapsed && (
-        <div className="ps-nav-section-title" style={{ marginTop: 12 }}>
-          Navigate
-        </div>
-      )}
-      <nav className="ps-sidebar-nav">
-        {nav.map((item) => (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            end={item.end ?? false}
-            title={item.label}
-            className={({ isActive }) => `ps-nav-item${isActive ? " is-active" : ""}`}
-          >
-            <span className="ps-nav-icon">{item.icon}</span>
-            {!collapsed && <span className="ps-nav-label">{item.label}</span>}
-          </NavLink>
-        ))}
-      </nav>
-
-      {!collapsed && autoSave && activeChapter && (
-        <div className="ps-sidebar-revisions">
-          <div className="ps-nav-section-title" style={{ marginTop: 14, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span>Autosave Revisions</span>
-            <span style={{ fontFamily: "var(--ps-font-mono)", fontSize: 10 }}>
-              rev #{activeChapter.rev || 1}
+            <span>
+              {chapters.length} chapter{chapters.length === 1 ? "" : "s"}
             </span>
-          </div>
-          <div className="ps-sidebar-revisions-sub">
-            {activeChapter.title}
-          </div>
-          <div className="ps-sidebar-revisions-list">
-            {activeRevisions.length === 0 ? (
-              <div style={{ fontSize: 11, color: "var(--ps-text-muted)", padding: "4px 2px" }}>
-                No autosave revisions yet.
-              </div>
-            ) : (
-              activeRevisions.slice(0, 8).map((rev, idx) => (
-                <div key={rev.id} className="ps-sidebar-rev-item">
-                  <div className="ps-sidebar-rev-info">
-                    <span className="ps-sidebar-rev-num">rev #{rev.rev}</span>
-                    <span className="ps-sidebar-rev-meta">
-                      {rev.wordCount}w · {formatRevTime(rev.savedAt)}
-                    </span>
-                  </div>
-                  {idx === 0 ? (
-                    <span className="ps-sidebar-rev-current" title={rev.label}>
-                      Current
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="ps-sidebar-rev-restore"
-                      title={`Restore ${activeChapter.title} to autosave rev #${rev.rev} (${rev.wordCount} words)`}
-                      onClick={() => void handleRestoreRev(rev.id, rev.rev)}
-                    >
-                      ↺ Restore rev #{rev.rev}
-                    </button>
-                  )}
-                </div>
-              ))
-            )}
+            <span className="ps-meta-dot" aria-hidden="true">·</span>
+            <span>{wordCount.toLocaleString()} words</span>
           </div>
         </div>
-      )}
+
+        <div className="ps-nav-section-title" style={{ marginTop: 16 }}>
+          Studio
+        </div>
+        <nav className="ps-sidebar-nav" aria-label="Studio views">
+          {studioNav.map(renderNavLink)}
+        </nav>
+
+        {workspaceNav.length > 0 && (
+          <>
+            <div className="ps-nav-section-title" style={{ marginTop: 16 }}>
+              Workspace
+            </div>
+            <nav className="ps-sidebar-nav" aria-label="Workspace settings">
+              {workspaceNav.map(renderNavLink)}
+            </nav>
+          </>
+        )}
+
+        {autoSave && activeChapter && (
+          <div className="ps-sidebar-revisions">
+            <div className="ps-sidebar-revisions-head">
+              <span className="ps-sidebar-revisions-title">
+                <HistoryIcon size={13} />
+                <span>Revisions</span>
+              </span>
+              <span className="ps-sidebar-revisions-badge">
+                rev #{activeChapter.rev || 1}
+              </span>
+            </div>
+            <div className="ps-sidebar-revisions-sub" title={activeChapter.title}>
+              {activeChapter.title}
+            </div>
+            <div className="ps-sidebar-revisions-list">
+              {activeRevisions.length === 0 ? (
+                <div className="ps-sidebar-rev-empty">
+                  No autosave revisions yet.
+                </div>
+              ) : (
+                activeRevisions.slice(0, 6).map((rev, idx) => (
+                  <div key={rev.id} className="ps-sidebar-rev-item">
+                    <div className="ps-sidebar-rev-info">
+                      <span className="ps-sidebar-rev-num">rev #{rev.rev}</span>
+                      <span className="ps-sidebar-rev-meta">
+                        {rev.wordCount}w · {formatRevTime(rev.savedAt)}
+                      </span>
+                    </div>
+                    {idx === 0 ? (
+                      <span className="ps-sidebar-rev-current" title={rev.label}>
+                        Current
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="ps-sidebar-rev-restore"
+                        title={`Restore ${activeChapter.title} to autosave rev #${rev.rev} (${rev.wordCount} words)`}
+                        onClick={() => void handleRestoreRev(rev.id, rev.rev)}
+                      >
+                        Restore
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+      </div>
     </aside>
   );
 }
