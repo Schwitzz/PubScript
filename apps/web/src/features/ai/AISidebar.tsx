@@ -973,9 +973,25 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
           setThinkingTrace(rawReasoning);
         }
         if (isAutoEntity) {
-          const surfaceParsed = parseSurfaceSuggestionBlocks(rawModelText, activeChapter?.id);
-          const added = addSurfaceSuggestions(surfaceParsed.suggestions);
-          const surfaces = Array.from(new Set(surfaceParsed.suggestions.map((x) => x.surface)));
+          const surfaceParsed = parseSurfaceSuggestionBlocks(
+            rawModelText,
+            activeChapter?.id,
+            autoTargets,
+          );
+          let extracted = surfaceParsed.suggestions;
+          if (extracted.length === 0) {
+            const fullText = chapterLines.map((l) => l.text).join("\n");
+            extracted = buildFallbackSurfaceSuggestions({
+              chapterTitle: activeChapter?.title ?? "Chapter 1",
+              chapterText: fullText,
+              ...(activeChapter?.id ? { chapterId: activeChapter.id } : {}),
+              targets: autoTargets,
+              entities,
+              plotBeats,
+            });
+          }
+          const added = addSurfaceSuggestions(extracted);
+          const surfaces = Array.from(new Set(extracted.map((x) => x.surface)));
           if (added > 0) {
             toast.success(
               `Queued ${added} suggestion${added === 1 ? "" : "s"} on ${surfaces.join(", ")}`,

@@ -9,7 +9,7 @@ import React from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import type { ConsistencyIssue, Entity } from "@pubscript/core";
 import { fuzzySort, findInconsistencies } from "@pubscript/core";
-import { Button, Input } from "@pubscript/ui";
+import { Input } from "@pubscript/ui";
 import { useProjectStore } from "../../store/project-store.js";
 import { EntityEditor } from "./EntityEditor.js";
 import { entityLabel } from "./RelationshipEditor.js";
@@ -157,42 +157,6 @@ export function EntitiesView() {
                 )}
               </div>
             ))}
-          </div>
-
-          <div className="ps-entity-new-group">
-            {activeTabDef.createKind ? (
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => void handleCreateKind(activeTabDef.createKind!)}
-              >
-                {activeTabDef.createLabel}
-              </Button>
-            ) : tab === "all" ? (
-              <>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => void handleCreateKind("character", "people")}
-                >
-                  + Person
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => void handleCreateKind("world", "places")}
-                >
-                  + World Item
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => void handleCreateKind("note", "notes")}
-                >
-                  + Note
-                </Button>
-              </>
-            ) : null}
           </div>
         </div>
 

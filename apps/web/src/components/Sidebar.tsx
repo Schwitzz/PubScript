@@ -75,7 +75,23 @@ export function Sidebar({
   const activeChapterId = useProjectStore((s) => s.activeChapterId);
   const revisionsByChapter = useProjectStore((s) => s.revisionsByChapter);
   const restoreRevision = useProjectStore((s) => s.restoreRevision);
+  const surfaceSuggestions = useProjectStore((s) => s.surfaceSuggestions);
   const autoSave = useSettings((s) => s.autoSave);
+
+  const badgeCountForRoute = (to: string): number => {
+    const surface =
+      to === "/characters"
+        ? "entities"
+        : to === "/plot"
+          ? "plot"
+          : to === "/timeline"
+            ? "timeline"
+            : to === "/whiteboard"
+              ? "whiteboard"
+              : null;
+    if (!surface) return 0;
+    return surfaceSuggestions.filter((s) => s.surface === surface).length;
+  };
 
   const wordCount = totalWords(chapters);
   const activeChapter =
@@ -104,20 +120,32 @@ export function Sidebar({
     }
   };
 
-  const renderNavLink = (item: NavItem) => (
-    <NavLink
-      key={item.to}
-      to={item.to}
-      end={item.end ?? false}
-      title={item.label}
-      className={({ isActive }) => `ps-nav-item${isActive ? " is-active" : ""}`}
-    >
-      <span className="ps-nav-icon">
-        {item.iconName ? <NavIcon name={item.iconName} size={17} /> : item.icon}
-      </span>
-      <span className="ps-nav-label">{item.label}</span>
-    </NavLink>
-  );
+  const renderNavLink = (item: NavItem) => {
+    const badgeCount = badgeCountForRoute(item.to);
+    return (
+      <NavLink
+        key={item.to}
+        to={item.to}
+        end={item.end ?? false}
+        title={item.label}
+        className={({ isActive }) => `ps-nav-item${isActive ? " is-active" : ""}`}
+      >
+        <span className="ps-nav-icon">
+          {item.iconName ? <NavIcon name={item.iconName} size={17} /> : item.icon}
+        </span>
+        <span className="ps-nav-label">{item.label}</span>
+        {badgeCount > 0 && (
+          <span
+            className="ps-tab-badge"
+            style={{ marginLeft: "auto" }}
+            title={`${badgeCount} pending AI suggestion${badgeCount === 1 ? "" : "s"}`}
+          >
+            {badgeCount}
+          </span>
+        )}
+      </NavLink>
+    );
+  };
 
   return (
     <aside

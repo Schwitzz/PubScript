@@ -199,6 +199,30 @@ interface ProjectStore {
   moveSurfaceSuggestionToNotes: (id: string) => Promise<boolean>;
 }
 
+function surfaceSuggestionsStorageKey(projectId: string): string {
+  return `pubscript.surface-suggestions.v1.${projectId}`;
+}
+
+function loadSurfaceSuggestions(projectId: string): SurfaceSuggestion[] {
+  try {
+    const raw = localStorage.getItem(surfaceSuggestionsStorageKey(projectId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SurfaceSuggestion[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistSurfaceSuggestions(projectId: string | undefined, list: SurfaceSuggestion[]): void {
+  if (!projectId) return;
+  try {
+    localStorage.setItem(surfaceSuggestionsStorageKey(projectId), JSON.stringify(list));
+  } catch {
+    /* ignore storage quota */
+  }
+}
+
 /** Build a blank entity of the given kind for the active project. */
 function emptyEntity(kind: string, projectId: string): Entity {
   const id = createUlid();
@@ -545,6 +569,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
       const activeChapterId = chapters.length > 0 ? chapters[0]!.id : null;
       const projectStats = await computeAllProjectStats(adapter, projects);
       const revisionsByChapter = loadProjectRevisions(target.id, chapters);
+      const surfaceSuggestions = loadSurfaceSuggestions(target.id);
 
       set({
         adapter,
@@ -555,6 +580,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
         chapters,
         activeChapterId,
         revisionsByChapter,
+        surfaceSuggestions,
         entitiesLoaded: false,
         plotBeatsLoaded: false,
         boardLoaded: false,
@@ -1528,7 +1554,9 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
         return true;
       });
       if (fresh.length === 0) return 0;
-      set({ surfaceSuggestions: [...fresh, ...current] });
+      const next = [...fresh, ...current];
+      persistSurfaceSuggestions(get().project?.id, next);
+      set({ surfaceSuggestions: next });
       return fresh.length;
     },
 
@@ -1632,16 +1660,20 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
         await get().addBoardNode(node);
       }
 
-      set((state) => ({
-        surfaceSuggestions: state.surfaceSuggestions.filter((s) => s.id !== id),
-      }));
+      set((state) => {
+        const next = state.surfaceSuggestions.filter((s) => s.id !== id);
+        persistSurfaceSuggestions(state.project?.id, next);
+        return { surfaceSuggestions: next };
+      });
       return true;
     },
 
     denySurfaceSuggestion: (id) => {
-      set((state) => ({
-        surfaceSuggestions: state.surfaceSuggestions.filter((s) => s.id !== id),
-      }));
+      set((state) => {
+        const next = state.surfaceSuggestions.filter((s) => s.id !== id);
+        persistSurfaceSuggestions(state.project?.id, next);
+        return { surfaceSuggestions: next };
+      });
     },
 
     moveSurfaceSuggestionToNotes: async (id) => {
@@ -1655,10 +1687,14 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
         tags: Array.from(new Set(["ai-suggestion", sg.targetType, ...(sg.payload.tags ?? [])])),
       };
       await adapter.saveEntity(note);
-      set((state) => ({
-        entities: [...state.entities, note],
-        surfaceSuggestions: state.surfaceSuggestions.filter((s) => s.id !== id),
-      }));
+      set((state) => {
+        const next = state.surfaceSuggestions.filter((s) => s.id !== id);
+        persistSurfaceSuggestions(state.project?.id, next);
+        return {
+          entities: [...state.entities, note],
+          surfaceSuggestions: next,
+        };
+      });
       return true;
     },
   };

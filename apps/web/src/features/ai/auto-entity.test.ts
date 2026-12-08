@@ -56,6 +56,45 @@ SURFACE_SUGGESTION>>>`;
     });
   });
 
+  it("parses Markdown headings + bullet lists when local LLMs skip delimiter blocks", () => {
+    const md = `Here are suggested updates from Chapter 1:
+
+### Characters
+- **Tomas**: Harbor watchman waiting at the quay in oilskin.
+- **Elena**: Arrives on the dawn ferry carrying a brass lantern.
+
+### Plot
+- **Dawn Arrival**: Mara steps off the ferry into a cold confrontation.
+
+### Whiteboard
+- **Harbor Mystery**: Link Tomas, Mara, and the darkened lighthouse.`;
+
+    const { suggestions } = parseSurfaceSuggestionBlocks(md, "ch_1", [
+      "character",
+      "plot",
+      "whiteboard",
+    ]);
+    expect(suggestions.some((s) => s.surface === "entities" && s.title === "Tomas")).toBe(true);
+    expect(suggestions.some((s) => s.surface === "entities" && s.title === "Elena")).toBe(true);
+    expect(suggestions.some((s) => s.surface === "plot" && s.title === "Dawn Arrival")).toBe(true);
+    expect(suggestions.some((s) => s.surface === "whiteboard" && s.title === "Harbor Mystery")).toBe(
+      true,
+    );
+  });
+
+  it("parses JSON array responses from local LLMs", () => {
+    const jsonReply = `\`\`\`json
+[
+  { "target": "location", "action": "add", "title": "Salt Quay", "summary": "Stone jetty lashed by black chop." },
+  { "target": "timeline", "action": "add", "title": "Ferry Docking", "summary": "Dawn ferry reaches the island.", "act": 1 }
+]
+\`\`\``;
+    const { suggestions } = parseSurfaceSuggestionBlocks(jsonReply, "ch_1");
+    expect(suggestions).toHaveLength(2);
+    expect(suggestions[0]).toMatchObject({ surface: "entities", targetType: "location", title: "Salt Quay" });
+    expect(suggestions[1]).toMatchObject({ surface: "timeline", targetType: "timeline", title: "Ferry Docking" });
+  });
+
   it("generates targeted prompt rules only for selected scopes", () => {
     const rules = buildAutoEntityPromptRules(["character", "plot"]);
     expect(rules).toContain("character, plot");
