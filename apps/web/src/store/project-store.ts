@@ -19,12 +19,16 @@ import {
   type Entity,
   type FlowNode,
   type FlowEdge,
+  type Note,
   type PlotBeat,
   type ProjectMeta,
   type StorageAdapter,
+  type WorldItem,
+  type WorldItemKind,
 } from "@pubscript/core";
 import type { ImportedManuscript } from "@pubscript/exporters";
 import { cleanSuggestionNeedle, findFlexibleSpan } from "../features/ai/text-match.js";
+import type { SurfaceSuggestion } from "../features/ai/auto-entity.js";
 import { storageLocal } from "@pubscript/core/local";
 import { createUlid } from "@pubscript/core";
 import { create } from "zustand";
@@ -107,6 +111,9 @@ interface ProjectStore {
   board: Board | null;
   boardLoaded: boolean;
 
+  // --- Auto-Entity surface suggestions ---
+  surfaceSuggestions: SurfaceSuggestion[];
+
   // --- actions ---
   /** Load the project (seed a demo if empty) and select the first chapter. */
   init: () => Promise<void>;
@@ -184,6 +191,12 @@ interface ProjectStore {
   savePlotBeat: (beat: PlotBeat) => Promise<void>;
   deletePlotBeat: (id: string) => Promise<void>;
   reorderPlotBeats: (beats: PlotBeat[]) => Promise<void>;
+
+  // --- Auto-Entity surface suggestion actions ---
+  addSurfaceSuggestions: (items: SurfaceSuggestion[]) => number;
+  acceptSurfaceSuggestion: (id: string) => Promise<boolean>;
+  denySurfaceSuggestion: (id: string) => void;
+  moveSurfaceSuggestionToNotes: (id: string) => Promise<boolean>;
 }
 
 /** Build a blank entity of the given kind for the active project. */
@@ -414,6 +427,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
     plotBeatsLoaded: false,
     board: null,
     boardLoaded: false,
+    surfaceSuggestions: [],
 
     init: async () => {
       set({ status: "loading", error: null });
@@ -1498,6 +1512,154 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
         edges: board.edges.filter((e) => e.id !== id),
       };
       await get().saveBoard(next);
+    },
+
+    // --- Auto-Entity surface suggestions ---
+    addSurfaceSuggestions: (items) => {
+      if (items.length === 0) return 0;
+      const current = get().surfaceSuggestions;
+      const existingKeys = new Set(
+        current.map((s) => `${s.surface}:${s.targetType}:${s.title.toLowerCase()}`),
+      );
+      const fresh = items.filter((item) => {
+        const key = `${item.surface}:${item.targetType}:${item.title.toLowerCase()}`;
+        if (existingKeys.has(key)) return false;
+        existingKeys.add(key);
+        return true;
+      });
+      if (fresh.length === 0) return 0;
+      set({ surfaceSuggestions: [...fresh, ...current] });
+      return fresh.length;
+    },
+
+    acceptSurfaceSuggestion: async (id) => {
+      const sg = get().surfaceSuggestions.find((s) => s.id === id);
+      const { adapter, project, entities, plotBeats } = get();
+      if (!sg || !adapter || !project) return false;
+
+      if (sg.surface === "entities") {
+        if (sg.targetType === "character") {
+          await get().upsertCharacterFromAI({
+            name: sg.payload.name || sg.title,
+            ...(sg.payload.role ? { role: sg.payload.role } : {}),
+            ...(sg.payload.status ? { status: sg.payload.status } : {}),
+            bio: sg.payload.bio || sg.summary,
+            ...(sg.payload.appearance ? { appearance: sg.payload.appearance } : {}),
+            ...(sg.payload.voice ? { voice: sg.payload.voice } : {}),
+            ...(sg.payload.arc ? { arc: sg.payload.arc } : {}),
+            ...(sg.payload.tags ? { tags: sg.payload.tags } : {}),
+          });
+        } else {
+          const worldKind = (
+            ["location", "faction", "item", "glossary"].includes(sg.targetType)
+              ? sg.targetType
+              : "location"
+          ) as WorldItemKind;
+          const cleanName = (sg.payload.name || sg.title).trim();
+          const existing = entities.find(
+            (e): e is WorldItem =>
+              "fields" in e &&
+              e.kind === worldKind &&
+              e.name.trim().toLowerCase() === cleanName.toLowerCase(),
+          );
+          const desc = (sg.payload.description || sg.summary).trim();
+          if (existing) {
+            const prevDesc = String(existing.fields.description ?? "").trim();
+            const nextDesc =
+              prevDesc && !prevDesc.toLowerCase().includes(desc.toLowerCase())
+                ? `${prevDesc}\n${desc}`
+                : prevDesc || desc;
+            const updated: WorldItem = {
+              ...existing,
+              fields: { ...existing.fields, description: nextDesc },
+            };
+            await get().updateEntity(updated);
+          } else {
+            const base = emptyEntity(worldKind, project.id) as WorldItem;
+            const created: WorldItem = {
+              ...base,
+              kind: worldKind,
+              name: cleanName,
+              fields: { ...base.fields, description: desc },
+            };
+            await adapter.saveEntity(created);
+            set((state) => ({ entities: [...state.entities, created] }));
+          }
+        }
+      } else if (sg.surface === "plot" || sg.surface === "timeline") {
+        const act = sg.payload.act && sg.payload.act >= 1 && sg.payload.act <= 3 ? sg.payload.act : 1;
+        const existing = plotBeats.find(
+          (b) => b.title.trim().toLowerCase() === sg.title.trim().toLowerCase(),
+        );
+        if (existing) {
+          const nextBody = existing.body.toLowerCase().includes(sg.summary.toLowerCase())
+            ? existing.body
+            : `${existing.body ? `${existing.body}\n` : ""}${sg.summary}`;
+          await get().savePlotBeat({ ...existing, body: nextBody });
+        } else {
+          const sameActCount = plotBeats.filter((b) => b.act === act).length;
+          const beat = createPlotBeat(
+            `beat_${createUlid()}`,
+            project.id,
+            sg.title,
+            act,
+            sg.payload.beatType ?? "scene",
+            sameActCount,
+            sg.summary,
+            sg.payload.chapterId,
+          );
+          await get().savePlotBeat(beat);
+        }
+      } else if (sg.surface === "whiteboard") {
+        if (!get().board) {
+          await get().loadBoard();
+        }
+        const currentBoard = get().board;
+        const idx = currentBoard?.nodes.length ?? 0;
+        const node: FlowNode = {
+          id: `node_${createUlid()}`,
+          type: sg.payload.nodeKind ?? "note",
+          position: {
+            x: 80 + (idx % 4) * 240,
+            y: 80 + Math.floor(idx / 4) * 160,
+          },
+          data: {
+            title: sg.title,
+            text: sg.summary,
+            body: sg.summary,
+          },
+        };
+        await get().addBoardNode(node);
+      }
+
+      set((state) => ({
+        surfaceSuggestions: state.surfaceSuggestions.filter((s) => s.id !== id),
+      }));
+      return true;
+    },
+
+    denySurfaceSuggestion: (id) => {
+      set((state) => ({
+        surfaceSuggestions: state.surfaceSuggestions.filter((s) => s.id !== id),
+      }));
+    },
+
+    moveSurfaceSuggestionToNotes: async (id) => {
+      const sg = get().surfaceSuggestions.find((s) => s.id === id);
+      const { adapter, project } = get();
+      if (!sg || !adapter || !project) return false;
+      const base = emptyEntity("note", project.id) as Note;
+      const note: Note = {
+        ...base,
+        body: `[${sg.targetType.toUpperCase()} — ${sg.action === "revise" ? "Revision" : "Addition"}] ${sg.title}\n\n${sg.summary}${sg.rationale ? `\n\nRationale: ${sg.rationale}` : ""}`,
+        tags: Array.from(new Set(["ai-suggestion", sg.targetType, ...(sg.payload.tags ?? [])])),
+      };
+      await adapter.saveEntity(note);
+      set((state) => ({
+        entities: [...state.entities, note],
+        surfaceSuggestions: state.surfaceSuggestions.filter((s) => s.id !== id),
+      }));
+      return true;
     },
   };
 });

@@ -27,11 +27,12 @@ import {
 } from "../../store/settings.js";
 import { cleanSuggestionNeedle, findFlexibleSpan } from "./text-match.js";
 import {
-  CHARACTER_SYNC_PROMPT_RULES,
-  extractFallbackCharactersFromText,
-  parseCharacterBlocks,
-  type ExtractedCharacterPatch,
-} from "./character-sync.js";
+  ALL_AUTO_ENTITY_TARGETS,
+  buildAutoEntityPromptRules,
+  buildFallbackSurfaceSuggestions,
+  parseSurfaceSuggestionBlocks,
+  type AutoEntityTarget,
+} from "./auto-entity.js";
 
 type SidebarTab = "chat" | "suggestions" | "notes";
 
@@ -402,12 +403,13 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
   const setHighlightedLine = useProjectStore((s) => s.setHighlightedLine);
   const setHighlightedText = useProjectStore((s) => s.setHighlightedText);
   const applyLineEdit = useProjectStore((s) => s.applyLineEdit);
-  const upsertCharacterFromAI = useProjectStore((s) => s.upsertCharacterFromAI);
+  const addSurfaceSuggestions = useProjectStore((s) => s.addSurfaceSuggestions);
 
   const s = useSettings();
   const setSettings = useSettings((st) => st.set);
   const probeProviderModels = useSettings((st) => st.probeProviderModels);
   const ctxOpts = s.aiContextOptions;
+  const autoTargets = s.autoEntityTargets;
   const [showContextMenu, setShowContextMenu] = useState(false);
 
   const toggleContextOption = (key: keyof AIContextOptions) => {
@@ -417,6 +419,14 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
         [key]: !ctxOpts[key],
       },
     });
+  };
+
+  const toggleAutoTarget = (target: AutoEntityTarget) => {
+    const exists = autoTargets.includes(target);
+    const next = exists
+      ? autoTargets.filter((t) => t !== target)
+      : [...autoTargets, target];
+    setSettings({ autoEntityTargets: next });
   };
 
   const projectId = project?.id;
@@ -838,12 +848,16 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
         .filter(Boolean)
         .join("\n\n");
 
-      const baseSystemPrompt = activeAgent.systemPrompt.includes("<<<SUGGESTION")
-        ? activeAgent.systemPrompt
-        : `${activeAgent.systemPrompt}\n\n${LINE_SUGGESTION_PROMPT_RULES}`;
+      const isAutoEntity = activeAgent.role === "auto-entity";
+
+      const baseSystemPrompt = isAutoEntity
+        ? `${activeAgent.systemPrompt}\n\n${buildAutoEntityPromptRules(autoTargets)}`
+        : activeAgent.systemPrompt.includes("<<<SUGGESTION")
+          ? activeAgent.systemPrompt
+          : `${activeAgent.systemPrompt}\n\n${LINE_SUGGESTION_PROMPT_RULES}`;
 
       const craftMatches =
-        s.enableCraftRag && ctxOpts.includeCraftRag
+        !isAutoEntity && s.enableCraftRag && ctxOpts.includeCraftRag
           ? retrieveCraftResources(promptText, {
               role: activeAgent.role,
               customResources: s.customCraftResources,
@@ -852,17 +866,12 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
             })
           : [];
       const craftPromptBlock = formatCraftReferencesForPrompt(craftMatches);
-      const systemPromptWithLines = [
-        baseSystemPrompt,
-        ctxOpts.autoTrackCharacters ? CHARACTER_SYNC_PROMPT_RULES : "",
-        craftPromptBlock,
-      ]
+      const systemPromptWithLines = [baseSystemPrompt, craftPromptBlock]
         .filter(Boolean)
         .join("\n\n");
 
       let assistantReply = "";
       let parsedSuggestions: ParsedLineSuggestion[] = [];
-      let extractedCharacters: ExtractedCharacterPatch[] = [];
 
       setThinkingStage(
         `${activeAgent.name} (${activeModel}) is analyzing lines & reasoning through prompt…`,
@@ -963,20 +972,47 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
         if (rawReasoning) {
           setThinkingTrace(rawReasoning);
         }
-        const charExtracted = parseCharacterBlocks(rawModelText);
-        extractedCharacters = charExtracted.characters;
-        const extracted = parseSuggestionBlocks(charExtracted.cleanText, chapterLines);
-        assistantReply = extracted.cleanText || charExtracted.cleanText || rawModelText;
-        parsedSuggestions = extracted.parsed;
-      } catch {
-        const isCharScan = /scan.*character|identify.*character|unlisted character/i.test(promptText);
-        if (isCharScan) {
-          const fullText = chapterLines.map((l) => l.text).join("\n");
-          extractedCharacters = extractFallbackCharactersFromText(fullText, characterNames);
+        if (isAutoEntity) {
+          const surfaceParsed = parseSurfaceSuggestionBlocks(rawModelText, activeChapter?.id);
+          const added = addSurfaceSuggestions(surfaceParsed.suggestions);
+          const surfaces = Array.from(new Set(surfaceParsed.suggestions.map((x) => x.surface)));
+          if (added > 0) {
+            toast.success(
+              `Queued ${added} suggestion${added === 1 ? "" : "s"} on ${surfaces.join(", ")}`,
+            );
+          }
           assistantReply =
-            extractedCharacters.length > 0
-              ? `Scanned "${activeChapter?.title ?? "Chapter"}" and found ${extractedCharacters.length} unlisted character${extractedCharacters.length === 1 ? "" : "s"}: ${extractedCharacters.map((c) => c.name).join(", ")}. Added them to your Entities.`
-              : `Scanned "${activeChapter?.title ?? "Chapter"}" — all detected characters are already listed in Entities.`;
+            surfaceParsed.cleanText ||
+            (added > 0
+              ? `Queued ${added} suggestion${added === 1 ? "" : "s"} across ${surfaces.join(", ")}. Review them directly on each screen to Accept, Deny, or Move to Notes.`
+              : rawModelText);
+        } else {
+          const extracted = parseSuggestionBlocks(rawModelText, chapterLines);
+          assistantReply = extracted.cleanText || rawModelText;
+          parsedSuggestions = extracted.parsed;
+        }
+      } catch {
+        if (isAutoEntity) {
+          const fullText = chapterLines.map((l) => l.text).join("\n");
+          const fallbackItems = buildFallbackSurfaceSuggestions({
+            chapterTitle: activeChapter?.title ?? "Chapter 1",
+            chapterText: fullText,
+            ...(activeChapter?.id ? { chapterId: activeChapter.id } : {}),
+            targets: autoTargets,
+            entities,
+            plotBeats,
+          });
+          const added = addSurfaceSuggestions(fallbackItems);
+          const surfaces = Array.from(new Set(fallbackItems.map((x) => x.surface)));
+          if (added > 0) {
+            toast.success(
+              `Queued ${added} suggestion${added === 1 ? "" : "s"} on ${surfaces.join(", ")}`,
+            );
+          }
+          assistantReply =
+            added > 0
+              ? `Scanned "${activeChapter?.title ?? "Chapter"}" and queued ${added} suggestion${added === 1 ? "" : "s"} across ${surfaces.join(", ")}. Review them on each screen to Accept, Deny, or Move to Notes.`
+              : `Scanned "${activeChapter?.title ?? "Chapter"}" — no new additions needed for the selected scopes.`;
         } else {
           const fallback = buildLineBasedFallback({
             agentName: activeAgent.name,
@@ -996,23 +1032,6 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
             assistantReply += `\n\nCraft Tip: ${topRef.summary} See [${topRef.title}](${topRef.url}) (${topRef.creator}).`;
           }
           parsedSuggestions = fallback.suggestions;
-        }
-      }
-
-      // Automatically create/enrich character entity cards discovered by the AI
-      if (extractedCharacters.length > 0) {
-        const createdNames: string[] = [];
-        const updatedNames: string[] = [];
-        for (const patch of extractedCharacters) {
-          const res = await upsertCharacterFromAI(patch);
-          if (res?.action === "created") createdNames.push(res.character.name);
-          else if (res?.action === "updated") updatedNames.push(res.character.name);
-        }
-        if (createdNames.length > 0 || updatedNames.length > 0) {
-          const parts: string[] = [];
-          if (createdNames.length > 0) parts.push(`Created: ${createdNames.join(", ")}`);
-          if (updatedNames.length > 0) parts.push(`Updated: ${updatedNames.join(", ")}`);
-          toast.success(`Character cards synced — ${parts.join(" · ")}`);
         }
       }
 
@@ -1084,14 +1103,6 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
     const text = input.trim();
     setInput("");
     await runPromptWithLineSuggestions(text);
-  };
-
-  const handleGenerateLineSuggestions = async () => {
-    await runPromptWithLineSuggestions(
-      `Review ${activeChapter?.title ?? "this chapter"} and suggest granular phrase, clause, and sentence edits pegged to exact text spans.`,
-    );
-    setActiveTab("suggestions");
-    setFocusedIndex(0);
   };
 
   const advanceAndHighlightNext = (
@@ -1372,7 +1383,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
             onClick={() => setShowContextMenu((v) => !v)}
             style={{ fontSize: 11.5, padding: "3px 8px" }}
           >
-            Context ({Object.values(ctxOpts).filter(Boolean).length}/5) ▾
+            Context ({Object.values(ctxOpts).filter(Boolean).length}/4) ▾
           </button>
           {showContextMenu && (
             <div
@@ -1412,14 +1423,6 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
                   onChange={() => toggleContextOption("includeCraftRag")}
                 />
                 <span>Writing Craft RAG</span>
-              </label>
-              <label className="ps-ai-context-item">
-                <input
-                  type="checkbox"
-                  checked={ctxOpts.autoTrackCharacters}
-                  onChange={() => toggleContextOption("autoTrackCharacters")}
-                />
-                <span>Auto-Create/Update Characters</span>
               </label>
             </div>
           )}
@@ -1492,7 +1495,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
 
         <div className="ps-ai-control-row">
           <label className="ps-ai-control-field" style={{ flex: 1 }}>
-            <span>Agent Role (Line-Number Aware)</span>
+            <span>Agent Role</span>
             <select
               className="ps-select ps-select-sm"
               value={activeAgent.id}
@@ -1500,12 +1503,44 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
             >
               {s.aiAgents.map((a) => (
                 <option key={a.id} value={a.id}>
-                  {a.name} (temp {a.temperature} · {(a.contextWindow / 1024).toFixed(0)}k ctx)
+                  {a.name}
                 </option>
               ))}
             </select>
           </label>
         </div>
+
+        {activeAgent.role === "auto-entity" && (
+          <div className="ps-ai-auto-scopes">
+            <div className="ps-ai-auto-scopes-head">
+              <span>Scan Targets</span>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={sending || autoTargets.length === 0}
+                onClick={() =>
+                  void runPromptWithLineSuggestions(
+                    `Scan the active chapter and suggest additions or revisions for: ${autoTargets.join(", ")}.`,
+                  )
+                }
+              >
+                Run Auto-Scan
+              </Button>
+            </div>
+            <div className="ps-ai-auto-scopes-grid">
+              {ALL_AUTO_ENTITY_TARGETS.map((item) => (
+                <label key={item.id} className="ps-ai-auto-scope-chip">
+                  <input
+                    type="checkbox"
+                    checked={autoTargets.includes(item.id)}
+                    onChange={() => toggleAutoTarget(item.id)}
+                  />
+                  <span>{item.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Chats & Archived Chats bar */}
         <div className="ps-ai-chats-bar">
@@ -1632,21 +1667,9 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
           <div ref={scrollRef} className="ps-ai-messages">
             {messages.length === 0 && !sending ? (
               <div className="ps-ai-empty">
-                <div style={{ fontSize: 24, marginBottom: 6 }}>✨</div>
                 <div style={{ fontWeight: 600, color: "var(--ps-text)" }}>
-                  {activeAgent.name} Ready ({chapterLines.length} lines in chapter)
+                  {activeAgent.name} Ready
                 </div>
-                <p style={{ margin: "6px 0 12px", fontSize: 12 }}>
-                  Prompts include 1-based line numbers (<code>[Line 1]</code>–<code>[Line {Math.max(1, chapterLines.length)}]</code>). Ask about any line or generate line-by-line suggestions.
-                </p>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => void handleGenerateLineSuggestions()}
-                  disabled={sending}
-                >
-                  ✨ Suggest Line Edits for Chapter
-                </Button>
               </div>
             ) : (
               messages.map((m) => (
@@ -1716,7 +1739,11 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
             <textarea
               className="ps-input ps-ai-input"
               rows={2}
-              placeholder={`Ask ${activeAgent.name} about Line 1–${Math.max(1, chapterLines.length)} or request edits…`}
+              placeholder={
+                activeAgent.role === "auto-entity"
+                  ? "Ask Auto-Entity to scan or suggest updates…"
+                  : `Message ${activeAgent.name}…`
+              }
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
@@ -1728,28 +1755,6 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
             />
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  className="ps-btn ps-btn-secondary ps-btn-sm"
-                  onClick={() => void handleGenerateLineSuggestions()}
-                  disabled={sending}
-                  title="Analyze current chapter lines and populate Suggestions tab"
-                >
-                  ✨ Suggest Line Edits
-                </button>
-                <button
-                  type="button"
-                  className="ps-btn ps-btn-secondary ps-btn-sm"
-                  onClick={() =>
-                    void runPromptWithLineSuggestions(
-                      "Scan the active chapter to identify any unlisted characters and any newly developed traits, appearance, voice, or arc details for existing characters. Emit a <<<CHARACTER ... CHARACTER>>> block for each character discovered or updated.",
-                    )
-                  }
-                  disabled={sending}
-                  title="Scan active chapter to create missing character cards and enrich existing ones"
-                >
-                  👤 Scan Characters
-                </button>
                 {activeSession && (
                   <button
                     type="button"
@@ -1834,15 +1839,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
 
             {pendingSuggestions.length === 0 && !sending ? (
               <div className="ps-ai-empty">
-                <div style={{ marginBottom: 8 }}>No pending line suggestions yet.</div>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => void handleGenerateLineSuggestions()}
-                  disabled={sending}
-                >
-                  ✨ Generate Line Suggestions
-                </Button>
+                <div>No pending suggestions.</div>
               </div>
             ) : (
               pendingSuggestions.map((sg, idx) => {

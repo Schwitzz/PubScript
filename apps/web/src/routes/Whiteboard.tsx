@@ -29,6 +29,7 @@ import type { FlowNode, FlowEdge, Entity, PlotBeat } from "@pubscript/core";
 import { Button } from "@pubscript/ui";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useProjectStore } from "../store/project-store.js";
+import { SurfaceSuggestionsTray } from "../components/SurfaceSuggestionsTray.js";
 
 /* ------------------------------------------------------------------ */
 /* Custom node views                                                 */
@@ -349,6 +350,7 @@ export function Whiteboard() {
         </div>
       )}
 
+      <SurfaceSuggestionsTray surface="whiteboard" />
       <div className="wf__canvas">
         <ReactFlow
           nodes={rfNodes}

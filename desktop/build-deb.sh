@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 PKG_NAME="pubscript"
-PKG_VERSION="0.2.2"
+PKG_VERSION="0.2.3"
 ARCH="amd64"
 DEB_NAME="${PKG_NAME}_${PKG_VERSION}_${ARCH}.deb"
 
@@ -30,7 +30,7 @@ echo "==> [3/6] Bundling server entry and native SQLite/Argon2 runtime modules..
 cat > "$STAGE_DIR/opt/pubscript/package.json" <<'EOF'
 {
   "name": "pubscript-desktop-runtime",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "type": "module"
 }

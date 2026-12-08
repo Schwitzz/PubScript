@@ -422,9 +422,6 @@ export function Settings() {
           <div className="ps-settings-row">
             <div>
               <div className="ps-settings-label">Theme</div>
-              <div className="ps-settings-desc">
-                Choose from 10 studio palettes crafted for long-form writing.
-              </div>
             </div>
             <Select
               value={s.theme}
@@ -439,9 +436,6 @@ export function Settings() {
           <div className="ps-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
             <div>
               <div className="ps-settings-label">Theme Palettes</div>
-              <div className="ps-settings-desc">
-                Click any theme card to apply its background, surface, border, and default accent/text tokens.
-              </div>
             </div>
             <div className="ps-theme-swatch-grid">
               {THEME_IDS.map((id) => {
@@ -494,9 +488,6 @@ export function Settings() {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
               <div>
                 <div className="ps-settings-label">Accent Color</div>
-                <div className="ps-settings-desc">
-                  Pick a preset swatch or choose any custom highlight/accent color.
-                </div>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <input
@@ -560,9 +551,6 @@ export function Settings() {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
               <div>
                 <div className="ps-settings-label">Text Color</div>
-                <div className="ps-settings-desc">
-                  Customize the primary manuscript &amp; UI text color, or use the active theme&rsquo;s default text color.
-                </div>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <input
@@ -643,7 +631,6 @@ export function Settings() {
           <div className="ps-settings-row">
             <div>
               <div className="ps-settings-label">Density</div>
-              <div className="ps-settings-desc">Control UI spacing across sidebars, toolbars, and tables.</div>
             </div>
             <Select
               value={s.density}
@@ -665,9 +652,6 @@ export function Settings() {
           <div className="ps-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
             <div>
               <div className="ps-settings-label">Main Project Directory</div>
-              <div className="ps-settings-desc">
-                Default folder on your machine for projects, backups, and manuscript exports.
-              </div>
             </div>
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
               <input
@@ -700,9 +684,6 @@ export function Settings() {
           <div className="ps-settings-row">
             <div>
               <div className="ps-settings-label">Paragraph Indentation</div>
-              <div className="ps-settings-desc">
-                Choose automatic first-line paragraph indentation (Minimal, Standard, or Deep) or None to indent manually with the Tab key.
-              </div>
             </div>
             <Select
               value={s.indentStyle}
@@ -719,10 +700,7 @@ export function Settings() {
           <div className="ps-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 12 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
               <div>
-                <div className="ps-settings-label">Writing Formatting Toolbar Buttons</div>
-                <div className="ps-settings-desc">
-                  Add or remove formatting buttons from the writing toolbar. All items can be added or removed.
-                </div>
+                <div className="ps-settings-label">Formatting Toolbar</div>
               </div>
               <Button
                 variant="secondary"
@@ -786,8 +764,7 @@ export function Settings() {
 
           <div className="ps-settings-row">
             <div>
-              <div className="ps-settings-label">Word count goal</div>
-              <div className="ps-settings-desc">Target length for your manuscript.</div>
+              <div className="ps-settings-label">Word Count Goal</div>
             </div>
             <Select
               value={String(s.wordCountGoal)}
@@ -802,9 +779,6 @@ export function Settings() {
           <div className="ps-settings-row">
             <div>
               <div className="ps-settings-label">Auto-save</div>
-              <div className="ps-settings-desc">
-                Persist manuscript changes automatically and record autosave revisions in the sidebar.
-              </div>
             </div>
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <input
@@ -819,9 +793,6 @@ export function Settings() {
           <div className="ps-settings-row">
             <div>
               <div className="ps-settings-label">Spellcheck</div>
-              <div className="ps-settings-desc">
-                Underline misspelled words as you write using the bundled offline dictionary.
-              </div>
             </div>
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <input
@@ -837,7 +808,6 @@ export function Settings() {
             <div className="ps-settings-row">
               <div>
                 <div className="ps-settings-label">Spellcheck Language</div>
-                <div className="ps-settings-desc">Active dictionary for spelling checks.</div>
               </div>
               <Select
                 value={s.spellcheckLanguage}
@@ -853,8 +823,7 @@ export function Settings() {
 
           <div className="ps-settings-row">
             <div>
-              <div className="ps-settings-label">Grammar checking</div>
-              <div className="ps-settings-desc">Suggest grammar and style fixes inline.</div>
+              <div className="ps-settings-label">Grammar Checking</div>
             </div>
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <input
@@ -869,8 +838,7 @@ export function Settings() {
           {s.enableGrammarCheck && (
             <div className="ps-settings-row">
               <div>
-                <div className="ps-settings-label">Grammar provider</div>
-                <div className="ps-settings-desc">Local built-in rules or LanguageTool server.</div>
+                <div className="ps-settings-label">Grammar Provider</div>
               </div>
               <Select
                 value={s.grammarProvider}
@@ -909,7 +877,7 @@ export function Settings() {
         <div className="ps-settings-group">
           <h3>AI Providers &amp; Connection</h3>
           <p className="ps-settings-desc" style={{ marginBottom: 12 }}>
-            Configure local AI servers (Ollama, llama.cpp, LM Studio) or cloud endpoints (OpenAI, Anthropic, Google Gemini, OpenRouter).
+            Connect local servers (Ollama, llama.cpp, LM Studio) or cloud APIs (OpenAI, Anthropic, Gemini, OpenRouter).
           </p>
 
           <div className="ps-ai-settings-card">
@@ -1049,7 +1017,7 @@ export function Settings() {
         <div className="ps-settings-group">
           <h3>AI Agents &amp; Role Prompts</h3>
           <p className="ps-settings-desc" style={{ marginBottom: 12 }}>
-            Customize temperature, context window (ctx), max output tokens, reasoning effort, and system prompts for each AI co-writing agent.
+            Tune temperature, context window, output length, reasoning effort, and system prompts for each role.
           </p>
 
           <div className="ps-ai-settings-card">
@@ -1201,7 +1169,7 @@ export function Settings() {
                   </Badge>
                 </div>
                 <div className="ps-settings-desc" style={{ marginTop: 3 }}>
-                  Grounds AI agents with verified open writing videos, lectures, podcasts, and guides using fast local BM25 retrieval (no embedding model or web access required).
+                  Grounds AI responses with verified writing craft resources via local BM25 retrieval (offline, no embedding model required).
                 </div>
               </div>
               <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>

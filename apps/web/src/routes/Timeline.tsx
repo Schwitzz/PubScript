@@ -10,6 +10,7 @@ import { type PlotBeat, type Entity } from "@pubscript/core";
 import { Badge, Button, Input } from "@pubscript/ui";
 import { useMemo, useState } from "react";
 import { useProjectStore } from "../store/project-store.js";
+import { SurfaceSuggestionsTray } from "../components/SurfaceSuggestionsTray.js";
 
 const ACTS = [
   { n: 1, title: "Act I", subtitle: "Setup" },
@@ -104,6 +105,8 @@ export function Timeline() {
           </p>
         </div>
       </div>
+
+      <SurfaceSuggestionsTray surface="timeline" />
 
       <div className="timeline__filters">
         <div className="timeline__filter-group">

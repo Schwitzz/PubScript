@@ -13,6 +13,7 @@ import { Button, Input } from "@pubscript/ui";
 import { useProjectStore } from "../../store/project-store.js";
 import { EntityEditor } from "./EntityEditor.js";
 import { entityLabel } from "./RelationshipEditor.js";
+import { SurfaceSuggestionsTray } from "../../components/SurfaceSuggestionsTray.js";
 
 type TabId = "all" | "people" | "places" | "notes" | "consistency";
 
@@ -207,6 +208,7 @@ export function EntitiesView() {
 
       <div className="ps-entities-body">
         <div className="ps-entities-main">
+          <SurfaceSuggestionsTray surface="entities" />
           {tab === "consistency" ? (
             <ConsistencyPanel
               issues={issues}

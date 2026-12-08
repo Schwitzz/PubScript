@@ -112,16 +112,32 @@ describe("AISidebar + WritingView granular text-pegged suggestion flow", () => {
       await new Promise((r) => setTimeout(r, 80));
     });
 
-    const genBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Suggest Line Edits for Chapter"),
-    );
-    expect(genBtn).toBeDefined();
+    const textarea = container.querySelector("textarea.ps-ai-input") as HTMLTextAreaElement | null;
+    expect(textarea).not.toBeNull();
+    const form = container.querySelector("form.ps-ai-composer") as HTMLFormElement | null;
+    expect(form).not.toBeNull();
 
     await act(async () => {
-      genBtn!.click();
+      const nativeSetter = Object.getOwnPropertyDescriptor(
+        window.HTMLTextAreaElement.prototype,
+        "value",
+      )?.set;
+      nativeSetter?.call(textarea, "Suggest edits for this chapter");
+      textarea!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     await act(async () => {
       await new Promise((r) => setTimeout(r, 1600));
+    });
+
+    const suggestionsTab = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button.ps-tab"),
+    ).find((b) => b.textContent?.includes("Suggestions"));
+    expect(suggestionsTab).toBeDefined();
+    await act(async () => {
+      suggestionsTab!.click();
     });
 
     // Ensure the blank 1st paragraph was skipped and the 2nd DOM child (index 2) is highlighted

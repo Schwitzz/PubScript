@@ -14,6 +14,7 @@ import {
   type ThinkingEffort,
 } from "@pubscript/ai";
 import { createUlid } from "@pubscript/core";
+import type { AutoEntityTarget } from "../features/ai/auto-entity.js";
 
 export type Density = "compact" | "comfortable";
 export type IndentStyle = "none" | "minimal" | "standard" | "deep";
@@ -23,7 +24,6 @@ export interface AIContextOptions {
   includeEntities: boolean;
   includePlotBeats: boolean;
   includeCraftRag: boolean;
-  autoTrackCharacters: boolean;
 }
 
 export const DEFAULT_AI_CONTEXT_OPTIONS: AIContextOptions = {
@@ -31,8 +31,18 @@ export const DEFAULT_AI_CONTEXT_OPTIONS: AIContextOptions = {
   includeEntities: true,
   includePlotBeats: true,
   includeCraftRag: true,
-  autoTrackCharacters: true,
 };
+
+export const DEFAULT_AUTO_ENTITY_TARGETS: AutoEntityTarget[] = [
+  "character",
+  "location",
+  "faction",
+  "item",
+  "glossary",
+  "plot",
+  "timeline",
+  "whiteboard",
+];
 
 export type ToolbarItemId =
   | "paragraph"
@@ -218,7 +228,7 @@ export interface AIProviderSetting {
 export interface AIAgentConfig {
   id: string;
   name: string;
-  role: "editor" | "reader" | "publisher" | "co-author" | "custom";
+  role: "editor" | "reader" | "publisher" | "co-author" | "auto-entity" | "custom";
   temperature: number;
   contextWindow: number;
   maxTokens: number;
@@ -337,6 +347,18 @@ export const DEFAULT_AI_AGENTS: AIAgentConfig[] = [
     thinkingEffort: "medium",
     systemPrompt: `You are a collaborative Co-Author with full knowledge of the manuscript's characters, world-building, and plot beats. Brainstorm plot turns, propose surgical phrase and sentence revisions in the author's established voice, and expand world lore as granular adoptable suggestions.\n\n${LINE_SUGGESTION_PROMPT_RULES}`,
   },
+  {
+    id: "auto-entity",
+    name: "Auto-Entity",
+    role: "auto-entity",
+    temperature: 0.25,
+    contextWindow: 65536,
+    maxTokens: 3072,
+    thinkingEnabled: false,
+    thinkingEffort: "medium",
+    systemPrompt:
+      "You are the PubScript Auto-Entity Archivist. Scan the active manuscript to identify unlisted characters, locations, factions, items, glossary terms, plot beats, timeline events, and whiteboard cards—and detect newly developed details for existing entries. Propose structured additions or revisions for each selected scope without altering the manuscript prose.",
+  },
 ];
 
 export interface AppSettings {
@@ -375,8 +397,9 @@ export interface AppSettings {
   enableCraftRag: boolean;
   customCraftResources: CraftResource[];
   disabledCraftResourceIds: string[];
-  // AI Studio Context Selector
+  // AI Studio Context Selector & Auto-Entity Targets
   aiContextOptions: AIContextOptions;
+  autoEntityTargets: AutoEntityTarget[];
   // Local / Self-Hosted Server & Startup Settings
   serverEnabled: boolean;
   serverHost: string;
@@ -421,8 +444,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   enableCraftRag: true,
   customCraftResources: [],
   disabledCraftResourceIds: [],
-  // AI Studio Context Selector
+  // AI Studio Context Selector & Auto-Entity Targets
   aiContextOptions: DEFAULT_AI_CONTEXT_OPTIONS,
+  autoEntityTargets: DEFAULT_AUTO_ENTITY_TARGETS,
   // Local / Self-Hosted Server & Startup Settings
   serverEnabled: true,
   serverHost: "127.0.0.1",
@@ -443,14 +467,23 @@ function loadSettings(): AppSettings {
       Array.isArray(parsed.aiAgents) && parsed.aiAgents.length > 0
         ? parsed.aiAgents
         : DEFAULT_AI_AGENTS;
-    // Upgrade any stored built-in agent whose prompt predates the granular text-anchored protocol.
+    // Upgrade any stored built-in agent whose prompt predates the granular text-anchored protocol,
+    // and ensure the built-in Auto-Entity agent is available for existing installations.
     const aiAgents = rawAgents.map((agent) => {
       const def = DEFAULT_AI_AGENTS.find((d) => d.id === agent.id);
-      if (def && !agent.systemPrompt.includes("GRANULAR TEXT-ANCHORED PROTOCOL")) {
+      if (
+        def &&
+        def.role !== "auto-entity" &&
+        !agent.systemPrompt.includes("GRANULAR TEXT-ANCHORED PROTOCOL")
+      ) {
         return { ...agent, systemPrompt: def.systemPrompt };
       }
       return agent;
     });
+    if (!aiAgents.some((a) => a.role === "auto-entity" || a.id === "auto-entity")) {
+      const autoDef = DEFAULT_AI_AGENTS.find((d) => d.id === "auto-entity");
+      if (autoDef) aiAgents.push(autoDef);
+    }
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
@@ -485,6 +518,10 @@ function loadSettings(): AppSettings {
           ? parsed.aiContextOptions
           : {}),
       },
+      autoEntityTargets:
+        Array.isArray(parsed.autoEntityTargets) && parsed.autoEntityTargets.length > 0
+          ? parsed.autoEntityTargets
+          : DEFAULT_AUTO_ENTITY_TARGETS,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

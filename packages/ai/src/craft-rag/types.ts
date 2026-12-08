@@ -1,6 +1,12 @@
 export type CraftResourceKind = "video" | "course" | "article" | "podcast" | "book";
 
-export type CraftAgentRole = "editor" | "reader" | "publisher" | "co-author" | "custom";
+export type CraftAgentRole =
+  | "editor"
+  | "reader"
+  | "publisher"
+  | "co-author"
+  | "auto-entity"
+  | "custom";
 
 export interface CraftResource {
   id: string;

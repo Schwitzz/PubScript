@@ -27,6 +27,7 @@ import {
   templateToBeats,
   type PlotTemplate,
 } from "../features/plot/templates.js";
+import { SurfaceSuggestionsTray } from "../components/SurfaceSuggestionsTray.js";
 
 const ACTS = [
   { n: 1, title: "Act I", subtitle: "Setup" },
@@ -243,6 +244,7 @@ export function Plot() {
         </div>
       </div>
 
+      <SurfaceSuggestionsTray surface="plot" />
       <div className="plot__board">
         {ACTS.map((act) => (
           <section

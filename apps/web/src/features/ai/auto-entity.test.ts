@@ -1,0 +1,78 @@
+import { describe, it, expect } from "vitest";
+import {
+  parseSurfaceSuggestionBlocks,
+  buildAutoEntityPromptRules,
+  buildFallbackSurfaceSuggestions,
+} from "./auto-entity.js";
+
+describe("Auto-Entity surface suggestions", () => {
+  it("parses <<<SURFACE_SUGGESTION>>> blocks across entities, plot, timeline, and whiteboard", () => {
+    const raw = `Scanned your chapter and prepared 3 suggestions.
+
+<<<SURFACE_SUGGESTION
+TARGET: location
+ACTION: add
+TITLE: North Quay Lighthouse
+SUMMARY: A weathered stone tower overlooking black harbor chop.
+RATIONALE: Central recurring setting in Chapter 1.
+TAGS: coastal, landmark
+SURFACE_SUGGESTION>>>
+
+<<<SURFACE_SUGGESTION
+TARGET: plot
+ACTION: add
+TITLE: Mara Returns to the Harbor
+SUMMARY: Mara arrives on the dawn ferry to confront Tomas.
+RATIONALE: Establishes the inciting encounter.
+ACT: 1
+BEAT_TYPE: setup
+SURFACE_SUGGESTION>>>
+
+<<<SURFACE_SUGGESTION
+TARGET: whiteboard
+ACTION: add
+TITLE: Harbor Tension Map
+SUMMARY: Connect Mara, Tomas, and the Lighthouse mystery.
+RATIONALE: Visual anchor for Act I relationships.
+SURFACE_SUGGESTION>>>`;
+
+    const { cleanText, suggestions } = parseSurfaceSuggestionBlocks(raw, "ch_1");
+    expect(cleanText).toBe("Scanned your chapter and prepared 3 suggestions.");
+    expect(suggestions).toHaveLength(3);
+    expect(suggestions[0]).toMatchObject({
+      surface: "entities",
+      targetType: "location",
+      action: "add",
+      title: "North Quay Lighthouse",
+    });
+    expect(suggestions[1]).toMatchObject({
+      surface: "plot",
+      targetType: "plot",
+      payload: { act: 1, beatType: "setup", chapterId: "ch_1" },
+    });
+    expect(suggestions[2]).toMatchObject({
+      surface: "whiteboard",
+      targetType: "whiteboard",
+    });
+  });
+
+  it("generates targeted prompt rules only for selected scopes", () => {
+    const rules = buildAutoEntityPromptRules(["character", "plot"]);
+    expect(rules).toContain("character, plot");
+    expect(rules).not.toContain("whiteboard");
+  });
+
+  it("builds offline fallback suggestions for selected scopes", () => {
+    const out = buildFallbackSurfaceSuggestions({
+      chapterTitle: "Chapter 1",
+      chapterText: 'Mara stepped ashore. "You are late," said Tomas. Tomas frowned at the fog.',
+      chapterId: "ch_1",
+      targets: ["character", "plot", "whiteboard"],
+      entities: [],
+      plotBeats: [],
+    });
+    expect(out.some((s) => s.surface === "entities" && s.title === "Tomas")).toBe(true);
+    expect(out.some((s) => s.surface === "plot")).toBe(true);
+    expect(out.some((s) => s.surface === "whiteboard")).toBe(true);
+  });
+});
