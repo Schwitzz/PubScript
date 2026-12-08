@@ -14,6 +14,7 @@ import {
   type AutosaveState,
   type Board,
   type Chapter,
+  type Character,
   type DocumentRef,
   type Entity,
   type FlowNode,
@@ -23,6 +24,7 @@ import {
   type StorageAdapter,
 } from "@pubscript/core";
 import type { ImportedManuscript } from "@pubscript/exporters";
+import { cleanSuggestionNeedle, findFlexibleSpan } from "../features/ai/text-match.js";
 import { storageLocal } from "@pubscript/core/local";
 import { createUlid } from "@pubscript/core";
 import { create } from "zustand";
@@ -157,6 +159,16 @@ interface ProjectStore {
   createEntity: (kind: string) => Promise<Entity>;
   updateEntity: (entity: Entity) => Promise<void>;
   deleteEntity: (id: string) => Promise<void>;
+  upsertCharacterFromAI: (patch: {
+    name: string;
+    role?: string;
+    status?: string;
+    bio?: string;
+    appearance?: string;
+    voice?: string;
+    arc?: string;
+    tags?: string[];
+  }) => Promise<{ action: "created" | "updated" | "unchanged"; character: Character } | null>;
 
   // --- whiteboard actions (Chunk #5) ---
   loadBoard: () => Promise<void>;
@@ -1008,6 +1020,11 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
     },
 
     applyLineEdit: async ({ chapterId, lineNumber, originalText, newText }) => {
+      // Flush any pending debounced autosave first so a queued keystroke save
+      // cannot overwrite the accepted AI edit after it persists.
+      if (autosave) {
+        await autosave.flush();
+      }
       const { adapter, project, chapters, activeChapterId } = get();
       if (!adapter || !project) return false;
       const targetId = chapterId ?? activeChapterId ?? chapters[0]?.id;
@@ -1028,35 +1045,11 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
 
       const blocks = rawBlocks.map((b) => cloneNode(b as unknown as Record<string, unknown>));
 
-      const normQuotes = (s: string): string =>
-        s.replace(/[\u201C\u201D]/g, '"').replace(/[\u2018\u2019]/g, "'");
-
-      const findSpanInString = (
-        haystack: string,
-        needle: string,
-      ): { index: number; length: number } | null => {
-        if (!needle) return null;
-        const directIdx = haystack.indexOf(needle);
-        if (directIdx !== -1) {
-          return { index: directIdx, length: needle.length };
-        }
-        const normH = normQuotes(haystack);
-        const normN = normQuotes(needle);
-        const normIdx = normH.indexOf(normN);
-        if (normIdx !== -1) {
-          return { index: normIdx, length: normN.length };
-        }
-        const lowerIdx = normH.toLowerCase().indexOf(normN.toLowerCase());
-        if (lowerIdx !== -1) {
-          return { index: lowerIdx, length: normN.length };
-        }
-        return null;
-      };
-
       const extractBlockText = (b: Record<string, unknown>): string => {
         const parts: string[] = [];
         const walk = (n: Record<string, unknown>) => {
           if (typeof n.text === "string") parts.push(n.text);
+          else if (n.type === "hardBreak") parts.push(" ");
           if (Array.isArray(n.content)) {
             for (const c of n.content) {
               if (c && typeof c === "object") walk(c as Record<string, unknown>);
@@ -1067,7 +1060,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
         return parts.join("");
       };
 
-      const needle = (originalText ?? "").trim().replace(/^["“]|["”]$/g, "").trim();
+      const needle = cleanSuggestionNeedle(originalText ?? "");
       const replacement = newText.trim();
       if (!replacement) return false;
 
@@ -1078,7 +1071,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
         //    marks (bold/italic) and sibling nodes (mentions/footnotes) stay intact.
         const replaceInsideTextNode = (node: Record<string, unknown>): boolean => {
           if (typeof node.text === "string") {
-            const match = findSpanInString(node.text, needle);
+            const match = findFlexibleSpan(node.text, needle);
             if (match) {
               node.text =
                 node.text.slice(0, match.index) +
@@ -1117,25 +1110,35 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
           for (const idx of candidateOrder) {
             const block = blocks[idx]!;
             const fullText = extractBlockText(block);
-            const match = findSpanInString(fullText, needle);
+            const match = findFlexibleSpan(fullText, needle);
             if (match) {
               const updatedFullText =
                 fullText.slice(0, match.index) +
                 replacement +
                 fullText.slice(match.index + match.length);
               const safeType =
-                block.type === "heading" || block.type === "codeBlock"
+                block.type === "heading" ||
+                block.type === "codeBlock" ||
+                block.type === "blockquote"
                   ? (block.type as string)
                   : "paragraph";
-              blocks[idx] = {
-                type: safeType,
-                ...(block.attrs && typeof block.attrs === "object"
-                  ? { attrs: block.attrs as Record<string, unknown> }
-                  : {}),
-                ...(updatedFullText.trim()
-                  ? { content: [{ type: "text", text: updatedFullText }] }
-                  : {}),
-              };
+              blocks[idx] =
+                safeType === "blockquote"
+                  ? {
+                      type: "blockquote",
+                      content: updatedFullText.trim()
+                        ? [{ type: "paragraph", content: [{ type: "text", text: updatedFullText }] }]
+                        : [],
+                    }
+                  : {
+                      type: safeType,
+                      ...(block.attrs && typeof block.attrs === "object"
+                        ? { attrs: block.attrs as Record<string, unknown> }
+                        : {}),
+                      ...(updatedFullText.trim()
+                        ? { content: [{ type: "text", text: updatedFullText }] }
+                        : {}),
+                    };
               matchedBlockIndex = idx;
               break;
             }
@@ -1289,6 +1292,109 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
       set((state) => ({
         entities: state.entities.filter((e) => e.id !== id),
       }));
+    },
+
+    upsertCharacterFromAI: async (patch) => {
+      const { adapter, project, entities } = get();
+      if (!adapter || !project) return null;
+      const cleanName = patch.name.trim();
+      if (!cleanName) return null;
+
+      const isChar = (e: Entity): e is Character =>
+        !("fields" in e) && !("body" in e) && "role" in e;
+
+      const existing = entities.find(
+        (e): e is Character =>
+          isChar(e) && e.name.trim().toLowerCase() === cleanName.toLowerCase(),
+      );
+
+      const mergeField = (prev: string, incoming?: string): string => {
+        const next = (incoming ?? "").trim();
+        if (!next) return prev;
+        const cur = prev.trim();
+        if (!cur) return next;
+        if (cur.toLowerCase().includes(next.toLowerCase())) return cur;
+        return `${cur}\n${next}`;
+      };
+
+      const validRoles = new Set(["protagonist", "antagonist", "supporting", "minor", "narrator"]);
+      const validStatuses = new Set(["active", "inactive", "dead", "unseen"]);
+
+      if (!existing) {
+        const base = emptyEntity("character", project.id) as Character;
+        const created: Character = {
+          ...base,
+          name: cleanName,
+          role:
+            patch.role && validRoles.has(patch.role.toLowerCase())
+              ? patch.role.toLowerCase()
+              : "supporting",
+          status:
+            patch.status && validStatuses.has(patch.status.toLowerCase())
+              ? patch.status.toLowerCase()
+              : "active",
+          bio: (patch.bio ?? "").trim(),
+          appearance: (patch.appearance ?? "").trim(),
+          voice: (patch.voice ?? "").trim(),
+          arc: (patch.arc ?? "").trim(),
+          tags: Array.from(
+            new Set((patch.tags ?? []).map((t) => t.trim()).filter(Boolean)),
+          ),
+        };
+        await adapter.saveEntity(created);
+        set((state) => ({ entities: [...state.entities, created] }));
+        return { action: "created", character: created };
+      }
+
+      const nextBio = mergeField(existing.bio, patch.bio);
+      const nextAppearance = mergeField(existing.appearance, patch.appearance);
+      const nextVoice = mergeField(existing.voice, patch.voice);
+      const nextArc = mergeField(existing.arc, patch.arc);
+      const nextRole =
+        (!existing.role || existing.role === "supporting" || existing.role === "minor") &&
+        patch.role &&
+        validRoles.has(patch.role.toLowerCase())
+          ? patch.role.toLowerCase()
+          : existing.role;
+      const nextStatus =
+        patch.status && validStatuses.has(patch.status.toLowerCase())
+          ? patch.status.toLowerCase()
+          : existing.status;
+      const nextTags = Array.from(
+        new Set([
+          ...(existing.tags ?? []),
+          ...(patch.tags ?? []).map((t) => t.trim()).filter(Boolean),
+        ]),
+      );
+
+      const changed =
+        nextBio !== existing.bio ||
+        nextAppearance !== existing.appearance ||
+        nextVoice !== existing.voice ||
+        nextArc !== existing.arc ||
+        nextRole !== existing.role ||
+        nextStatus !== existing.status ||
+        nextTags.length !== (existing.tags ?? []).length;
+
+      if (!changed) {
+        return { action: "unchanged", character: existing };
+      }
+
+      const updated: Character = {
+        ...existing,
+        role: nextRole,
+        status: nextStatus,
+        bio: nextBio,
+        appearance: nextAppearance,
+        voice: nextVoice,
+        arc: nextArc,
+        tags: nextTags,
+      };
+      await adapter.saveEntity(updated);
+      set((state) => ({
+        entities: state.entities.map((e) => (e.id === updated.id ? updated : e)),
+      }));
+      return { action: "updated", character: updated };
     },
 
     // --- plot beats (Chunk #5) ---

@@ -1298,6 +1298,43 @@ body {
   color: var(--ps-text-muted);
   flex-shrink: 0;
 }
+.ps-ai-context-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 230px;
+  padding: 8px 10px;
+  border-radius: var(--ps-radius-md);
+  background: var(--ps-surface);
+  border: 1px solid var(--ps-border);
+  box-shadow: var(--ps-shadow-lg, 0 12px 28px rgba(0, 0, 0, 0.32));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ps-ai-context-menu-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ps-text-muted);
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--ps-border);
+}
+.ps-ai-context-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ps-text);
+  cursor: pointer;
+  padding: 3px 2px;
+  border-radius: 4px;
+}
+.ps-ai-context-item:hover {
+  color: var(--ps-accent);
+}
 .ps-ai-diff-original {
   font-size: 12px;
   padding: 7px 9px;

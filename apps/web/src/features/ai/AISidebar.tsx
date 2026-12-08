@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import {
   AIStore,
   AgentController,
@@ -21,7 +20,18 @@ import {
 } from "@pubscript/core";
 import { Badge, Button, toast } from "@pubscript/ui";
 import { useProjectStore } from "../../store/project-store.js";
-import { useSettings, LINE_SUGGESTION_PROMPT_RULES } from "../../store/settings.js";
+import {
+  useSettings,
+  LINE_SUGGESTION_PROMPT_RULES,
+  type AIContextOptions,
+} from "../../store/settings.js";
+import { cleanSuggestionNeedle, findFlexibleSpan } from "./text-match.js";
+import {
+  CHARACTER_SYNC_PROMPT_RULES,
+  extractFallbackCharactersFromText,
+  parseCharacterBlocks,
+  type ExtractedCharacterPatch,
+} from "./character-sync.js";
 
 type SidebarTab = "chat" | "suggestions" | "notes";
 
@@ -52,6 +62,7 @@ function extractChapterLines(
     const parts: string[] = [];
     const walk = (node: Record<string, unknown>) => {
       if (typeof node.text === "string") parts.push(node.text);
+      else if (node.type === "hardBreak") parts.push(" ");
       if (Array.isArray(node.content)) {
         for (const c of node.content) {
           if (c && typeof c === "object") walk(c as Record<string, unknown>);
@@ -82,15 +93,11 @@ function resolveAdjustedLine(
 ): { lineNumber: number; originalText?: string } | null {
   if (currentLines.length === 0) return null;
   const oldLine = sg.lineNumber ?? 1;
-  const orig = (sg.originalText ?? "").trim();
+  const orig = cleanSuggestionNeedle(sg.originalText ?? "");
   if (!orig) return null;
 
-  const norm = (s: string) =>
-    s.replace(/[\u201C\u201D]/g, '"').replace(/[\u2018\u2019]/g, "'").toLowerCase();
-  const normOrig = norm(orig);
-
-  // Find every non-empty paragraph that contains the exact granular phrase `orig`
-  const matches = currentLines.filter((l) => norm(l.text).includes(normOrig));
+  // Find every non-empty paragraph that contains the granular phrase `orig`
+  const matches = currentLines.filter((l) => findFlexibleSpan(l.text, orig) !== null);
   if (matches.length > 0) {
     matches.sort(
       (a, b) => Math.abs(a.lineNumber - oldLine) - Math.abs(b.lineNumber - oldLine),
@@ -117,31 +124,34 @@ function parseSuggestionBlocks(
   chapterLines: ChapterLine[],
 ): { cleanText: string; parsed: ParsedLineSuggestion[] } {
   const parsed: ParsedLineSuggestion[] = [];
-  const norm = (s: string) =>
-    s.replace(/[\u201C\u201D]/g, '"').replace(/[\u2018\u2019]/g, "'").toLowerCase();
+  const normKey = (s: string) => cleanSuggestionNeedle(s).toLowerCase();
 
   const addParsed = (rawOrig: string, newText: string, title?: string, summary?: string) => {
-    const cleanOrig = rawOrig
-      .replace(/^\s*\[?\s*line\s+\d+\s*\]?\s*[:\-–—]?\s*/i, "")
-      .replace(/^["“'`*]+|["”'`*]+$/g, "")
-      .trim();
+    const cleanOrig = cleanSuggestionNeedle(rawOrig);
     const cleanNew = newText
       .replace(/^\s*\[?\s*line\s+\d+\s*\]?\s*[:\-–—]?\s*/i, "")
-      .replace(/^["“'`*]+|["”'`*]+$/g, "")
+      .replace(/^["“'`]+|["”'`]+$/g, "")
       .trim();
     if (!cleanOrig || !cleanNew || cleanOrig === cleanNew) return;
-    if (parsed.some((p) => norm(p.originalText) === norm(cleanOrig))) return;
+    if (parsed.some((p) => normKey(p.originalText) === normKey(cleanOrig))) return;
 
-    const matchedLine =
-      chapterLines.find((l) => norm(l.text).includes(norm(cleanOrig))) ??
-      chapterLines[0];
+    const matchedLine = chapterLines.find((l) => findFlexibleSpan(l.text, cleanOrig) !== null);
+    // If we found the exact span in the manuscript, canonicalize originalText to the
+    // actual manuscript slice so highlighting and replacement are always 100% anchored.
+    let canonicalOrig = cleanOrig;
+    if (matchedLine) {
+      const span = findFlexibleSpan(matchedLine.text, cleanOrig);
+      if (span) {
+        canonicalOrig = matchedLine.text.slice(span.index, span.index + span.length);
+      }
+    }
     const lineNumber = matchedLine?.lineNumber ?? 1;
 
     parsed.push({
       lineNumber,
       kind: "review",
       title: title?.replace(/^\*+|\*+$/g, "").trim() || "Granular Prose Edit",
-      originalText: cleanOrig,
+      originalText: canonicalOrig,
       newText: cleanNew,
       summary:
         summary?.replace(/^\*+|\*+$/g, "").trim() ||
@@ -149,12 +159,16 @@ function parseSuggestionBlocks(
     });
   };
 
-  // 1. Standard <<<SUGGESTION ... SUGGESTION>>> or <<<SUGGESTION ... >>> blocks
+  // 1. Standard <<<SUGGESTION ... SUGGESTION>>> or <<<SUGGESTION ... >>> blocks (supports multi-line fields!)
   const blockRegex = /<<<SUGGESTION\b([\s\S]*?)(?:SUGGESTION>>>|>>>)/gi;
+  const fieldLookahead =
+    "(?=\\n\\s*[*_]*(?:TITLE|LINE|ORIGINAL|REPLACEMENT|NEW|SUGGESTED|SUMMARY|RATIONALE|REASON)[*_]*\\s*:|$)";
   let cleanText = rawText
     .replace(blockRegex, (_match, body: string) => {
       const getField = (name: string): string => {
-        const m = body.match(new RegExp(`^\\s*[*_]*${name}[*_]*\\s*:\\s*(.+)$`, "im"));
+        const m = body.match(
+          new RegExp(`^\\s*[*_]*${name}[*_]*\\s*:\\s*([\\s\\S]*?)${fieldLookahead}`, "im"),
+        );
         return m?.[1]?.trim() ?? "";
       };
       const rawOrig = getField("ORIGINAL");
@@ -182,7 +196,7 @@ function parseSuggestionBlocks(
     let m: RegExpExecArray | null;
     while ((m = arrowRegex.exec(rawText)) !== null) {
       const candidateOrig = (m[1] ?? "").trim();
-      if (chapterLines.some((l) => norm(l.text).includes(norm(candidateOrig)))) {
+      if (chapterLines.some((l) => findFlexibleSpan(l.text, candidateOrig) !== null)) {
         addParsed(candidateOrig, m[2] ?? "", "Inline Phrase Revision");
       }
     }
@@ -378,7 +392,6 @@ export interface AISidebarProps {
 }
 
 export function AISidebar({ fullPage = false }: AISidebarProps) {
-  const navigate = useNavigate();
   const project = useProjectStore((s) => s.project);
   const chapters = useProjectStore((s) => s.chapters);
   const activeChapterId = useProjectStore((s) => s.activeChapterId);
@@ -389,10 +402,22 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
   const setHighlightedLine = useProjectStore((s) => s.setHighlightedLine);
   const setHighlightedText = useProjectStore((s) => s.setHighlightedText);
   const applyLineEdit = useProjectStore((s) => s.applyLineEdit);
+  const upsertCharacterFromAI = useProjectStore((s) => s.upsertCharacterFromAI);
 
   const s = useSettings();
   const setSettings = useSettings((st) => st.set);
   const probeProviderModels = useSettings((st) => st.probeProviderModels);
+  const ctxOpts = s.aiContextOptions;
+  const [showContextMenu, setShowContextMenu] = useState(false);
+
+  const toggleContextOption = (key: keyof AIContextOptions) => {
+    setSettings({
+      aiContextOptions: {
+        ...ctxOpts,
+        [key]: !ctxOpts[key],
+      },
+    });
+  };
 
   const projectId = project?.id;
   const [aiStore, setAiStore] = useState<AIStore | null>(null);
@@ -781,17 +806,32 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
       const numberedChapterText = chapterLines
         .map((l) => `[Line ${l.lineNumber}] ${l.text}`)
         .join("\n");
-      const characterNames = entities
-        .filter((ent) => !("fields" in ent) && !("body" in ent))
+      const characterEntities = entities.filter(
+        (ent) => !("fields" in ent) && !("body" in ent),
+      );
+      const characterNames = characterEntities
         .map((ent) => ("name" in ent ? ent.name : ""))
         .filter(Boolean);
+      const characterSummaries = characterEntities
+        .map((ent) => {
+          if (!("name" in ent)) return "";
+          const role = "role" in ent && ent.role ? ` (${ent.role})` : "";
+          const bio = "bio" in ent && ent.bio ? `: ${ent.bio.slice(0, 120)}` : "";
+          return `${ent.name}${role}${bio}`;
+        })
+        .filter(Boolean);
+
       const contextText = [
         `Project: ${project?.title ?? "Untitled"}`,
-        activeChapter
+        ctxOpts.includeChapter && activeChapter
           ? `Active Chapter: ${activeChapter.title} (${chapterLines.length} lines)\n${numberedChapterText}`
           : "",
-        characterNames.length > 0 ? `Characters: ${characterNames.join(", ")}` : "",
-        plotBeats.length > 0
+        ctxOpts.includeEntities && characterSummaries.length > 0
+          ? `Existing Characters:\n- ${characterSummaries.join("\n- ")}`
+          : ctxOpts.includeEntities
+            ? "Existing Characters: (none listed yet)"
+            : "",
+        ctxOpts.includePlotBeats && plotBeats.length > 0
           ? `Plot Beats: ${plotBeats.slice(0, 8).map((b) => `Act ${b.act}: ${b.title}`).join(" | ")}`
           : "",
       ]
@@ -802,21 +842,27 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
         ? activeAgent.systemPrompt
         : `${activeAgent.systemPrompt}\n\n${LINE_SUGGESTION_PROMPT_RULES}`;
 
-      const craftMatches = s.enableCraftRag
-        ? retrieveCraftResources(promptText, {
-            role: activeAgent.role,
-            customResources: s.customCraftResources,
-            disabledResourceIds: s.disabledCraftResourceIds,
-            limit: 3,
-          })
-        : [];
+      const craftMatches =
+        s.enableCraftRag && ctxOpts.includeCraftRag
+          ? retrieveCraftResources(promptText, {
+              role: activeAgent.role,
+              customResources: s.customCraftResources,
+              disabledResourceIds: s.disabledCraftResourceIds,
+              limit: 3,
+            })
+          : [];
       const craftPromptBlock = formatCraftReferencesForPrompt(craftMatches);
-      const systemPromptWithLines = craftPromptBlock
-        ? `${baseSystemPrompt}\n\n${craftPromptBlock}`
-        : baseSystemPrompt;
+      const systemPromptWithLines = [
+        baseSystemPrompt,
+        ctxOpts.autoTrackCharacters ? CHARACTER_SYNC_PROMPT_RULES : "",
+        craftPromptBlock,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
 
       let assistantReply = "";
       let parsedSuggestions: ParsedLineSuggestion[] = [];
+      let extractedCharacters: ExtractedCharacterPatch[] = [];
 
       setThinkingStage(
         `${activeAgent.name} (${activeModel}) is analyzing lines & reasoning through prompt…`,
@@ -917,28 +963,57 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
         if (rawReasoning) {
           setThinkingTrace(rawReasoning);
         }
-        const extracted = parseSuggestionBlocks(rawModelText, chapterLines);
-        assistantReply = extracted.cleanText || rawModelText;
+        const charExtracted = parseCharacterBlocks(rawModelText);
+        extractedCharacters = charExtracted.characters;
+        const extracted = parseSuggestionBlocks(charExtracted.cleanText, chapterLines);
+        assistantReply = extracted.cleanText || charExtracted.cleanText || rawModelText;
         parsedSuggestions = extracted.parsed;
       } catch {
-        const fallback = buildLineBasedFallback({
-          agentName: activeAgent.name,
-          agentRole: activeAgent.role,
-          userPrompt: promptText,
-          projectTitle: project?.title ?? "Untitled Project",
-          chapterTitle: activeChapter?.title ?? "Chapter 1",
-          chapterLines,
-          characterNames,
-        });
-        setThinkingTrace(fallback.thinkingText);
-        setThinkingStage("Formulating line-numbered suggestions…");
-        await new Promise((r) => setTimeout(r, 400));
-        assistantReply = fallback.replyText;
-        if (craftMatches.length > 0) {
-          const topRef = craftMatches[0]!.resource;
-          assistantReply += `\n\nCraft Tip: ${topRef.summary} See [${topRef.title}](${topRef.url}) (${topRef.creator}).`;
+        const isCharScan = /scan.*character|identify.*character|unlisted character/i.test(promptText);
+        if (isCharScan) {
+          const fullText = chapterLines.map((l) => l.text).join("\n");
+          extractedCharacters = extractFallbackCharactersFromText(fullText, characterNames);
+          assistantReply =
+            extractedCharacters.length > 0
+              ? `Scanned "${activeChapter?.title ?? "Chapter"}" and found ${extractedCharacters.length} unlisted character${extractedCharacters.length === 1 ? "" : "s"}: ${extractedCharacters.map((c) => c.name).join(", ")}. Added them to your Entities.`
+              : `Scanned "${activeChapter?.title ?? "Chapter"}" — all detected characters are already listed in Entities.`;
+        } else {
+          const fallback = buildLineBasedFallback({
+            agentName: activeAgent.name,
+            agentRole: activeAgent.role,
+            userPrompt: promptText,
+            projectTitle: project?.title ?? "Untitled Project",
+            chapterTitle: activeChapter?.title ?? "Chapter 1",
+            chapterLines,
+            characterNames,
+          });
+          setThinkingTrace(fallback.thinkingText);
+          setThinkingStage("Formulating line-numbered suggestions…");
+          await new Promise((r) => setTimeout(r, 400));
+          assistantReply = fallback.replyText;
+          if (craftMatches.length > 0) {
+            const topRef = craftMatches[0]!.resource;
+            assistantReply += `\n\nCraft Tip: ${topRef.summary} See [${topRef.title}](${topRef.url}) (${topRef.creator}).`;
+          }
+          parsedSuggestions = fallback.suggestions;
         }
-        parsedSuggestions = fallback.suggestions;
+      }
+
+      // Automatically create/enrich character entity cards discovered by the AI
+      if (extractedCharacters.length > 0) {
+        const createdNames: string[] = [];
+        const updatedNames: string[] = [];
+        for (const patch of extractedCharacters) {
+          const res = await upsertCharacterFromAI(patch);
+          if (res?.action === "created") createdNames.push(res.character.name);
+          else if (res?.action === "updated") updatedNames.push(res.character.name);
+        }
+        if (createdNames.length > 0 || updatedNames.length > 0) {
+          const parts: string[] = [];
+          if (createdNames.length > 0) parts.push(`Created: ${createdNames.join(", ")}`);
+          if (updatedNames.length > 0) parts.push(`Updated: ${updatedNames.join(", ")}`);
+          toast.success(`Character cards synced — ${parts.join(" · ")}`);
+        }
       }
 
       // Clear previous pending suggestions in this session before adding fresh ones
@@ -1050,14 +1125,8 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
     const replacement = (draftEdits[sg.id] ?? sg.newText ?? sg.text).trim();
     if (!replacement) return;
 
-    // Remove the accepted suggestion from state and persistence first
-    setSuggestions((prev) => prev.filter((item) => item.id !== sg.id));
-    if (typeof aiStore.deleteSuggestion === "function") {
-      await aiStore.deleteSuggestion(activeSessionId, sg.id);
-    } else {
-      await aiStore.resolveSuggestion(activeSessionId, sg.id, true);
-    }
-
+    // Apply the edit to the manuscript FIRST so we never delete a suggestion
+    // that failed to match or persist.
     const applied = await applyLineEdit({
       ...(sg.chapterId ? { chapterId: sg.chapterId } : {}),
       ...(sg.lineNumber != null ? { lineNumber: sg.lineNumber } : {}),
@@ -1065,20 +1134,41 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
       newText: replacement,
     });
 
+    if (!applied) {
+      toast.warning(
+        "Could not locate that exact phrase in the chapter — check the edited text or copy it to Notes.",
+      );
+      return;
+    }
+
+    // Only remove/resolve the suggestion after the manuscript edit succeeded.
+    setSuggestions((prev) => prev.filter((item) => item.id !== sg.id));
+    if (typeof aiStore.deleteSuggestion === "function") {
+      await aiStore.deleteSuggestion(activeSessionId, sg.id);
+    } else {
+      await aiStore.resolveSuggestion(activeSessionId, sg.id, true);
+    }
+
     // If any remaining pending suggestion had an originalText span that overlapped
     // with the accepted phrase, update its originalText so subsequent accepts never fail.
-    if (applied && sg.originalText && typeof aiStore.updateSuggestion === "function") {
+    if (sg.originalText && typeof aiStore.updateSuggestion === "function") {
       const remaining = await aiStore.listSuggestions(activeSessionId);
       for (const other of remaining) {
         if (
           other.status === "pending" &&
           other.originalText &&
-          other.originalText !== sg.originalText &&
-          other.originalText.includes(sg.originalText)
+          other.originalText !== sg.originalText
         ) {
-          await aiStore.updateSuggestion(activeSessionId, other.id, {
-            originalText: other.originalText.replace(sg.originalText, replacement),
-          });
+          const overlap = findFlexibleSpan(other.originalText, sg.originalText);
+          if (overlap) {
+            const patchedOrig =
+              other.originalText.slice(0, overlap.index) +
+              replacement +
+              other.originalText.slice(overlap.index + overlap.length);
+            await aiStore.updateSuggestion(activeSessionId, other.id, {
+              originalText: patchedOrig,
+            });
+          }
         }
       }
     }
@@ -1086,12 +1176,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
     const nextList = await aiStore.listSuggestions(activeSessionId);
     setSuggestions(nextList);
     advanceAndHighlightNext(sg.id, nextList);
-
-    if (applied) {
-      toast.success(`Accepted granular edit: "${replacement.slice(0, 36)}${replacement.length > 36 ? "…" : ""}"`);
-    } else {
-      toast.info("Target phrase was already modified in the manuscript");
-    }
+    toast.success(`Accepted granular edit: "${replacement.slice(0, 36)}${replacement.length > 36 ? "…" : ""}"`);
   };
 
   const handleDenySuggestion = async (sg: AISuggestion) => {
@@ -1269,7 +1354,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
             </button>
           )}
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 4, position: "relative" }}>
           <button
             type="button"
             className="ps-icon-btn"
@@ -1281,12 +1366,63 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
           </button>
           <button
             type="button"
-            className="ps-icon-btn"
-            title="Configure AI Providers & Agents in Settings"
-            onClick={() => navigate("/settings")}
+            className={`ps-btn ps-btn-ghost ps-btn-sm${showContextMenu ? " is-active" : ""}`}
+            title="Choose what manuscript context is sent to the AI"
+            aria-expanded={showContextMenu}
+            onClick={() => setShowContextMenu((v) => !v)}
+            style={{ fontSize: 11.5, padding: "3px 8px" }}
           >
-            ⚙
+            Context ({Object.values(ctxOpts).filter(Boolean).length}/5) ▾
           </button>
+          {showContextMenu && (
+            <div
+              className="ps-ai-context-menu"
+              role="menu"
+              aria-label="AI Prompt Context Options"
+            >
+              <div className="ps-ai-context-menu-title">Include in AI Context</div>
+              <label className="ps-ai-context-item">
+                <input
+                  type="checkbox"
+                  checked={ctxOpts.includeChapter}
+                  onChange={() => toggleContextOption("includeChapter")}
+                />
+                <span>Active Chapter Text</span>
+              </label>
+              <label className="ps-ai-context-item">
+                <input
+                  type="checkbox"
+                  checked={ctxOpts.includeEntities}
+                  onChange={() => toggleContextOption("includeEntities")}
+                />
+                <span>Characters &amp; Entities</span>
+              </label>
+              <label className="ps-ai-context-item">
+                <input
+                  type="checkbox"
+                  checked={ctxOpts.includePlotBeats}
+                  onChange={() => toggleContextOption("includePlotBeats")}
+                />
+                <span>Plot Beats</span>
+              </label>
+              <label className="ps-ai-context-item">
+                <input
+                  type="checkbox"
+                  checked={ctxOpts.includeCraftRag}
+                  onChange={() => toggleContextOption("includeCraftRag")}
+                />
+                <span>Writing Craft RAG</span>
+              </label>
+              <label className="ps-ai-context-item">
+                <input
+                  type="checkbox"
+                  checked={ctxOpts.autoTrackCharacters}
+                  onChange={() => toggleContextOption("autoTrackCharacters")}
+                />
+                <span>Auto-Create/Update Characters</span>
+              </label>
+            </div>
+          )}
           {!fullPage && (
             <button
               type="button"
@@ -1591,7 +1727,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
               }}
             />
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-              <div style={{ display: "flex", gap: 4 }}>
+              <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
                 <button
                   type="button"
                   className="ps-btn ps-btn-secondary ps-btn-sm"
@@ -1600,6 +1736,19 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
                   title="Analyze current chapter lines and populate Suggestions tab"
                 >
                   ✨ Suggest Line Edits
+                </button>
+                <button
+                  type="button"
+                  className="ps-btn ps-btn-secondary ps-btn-sm"
+                  onClick={() =>
+                    void runPromptWithLineSuggestions(
+                      "Scan the active chapter to identify any unlisted characters and any newly developed traits, appearance, voice, or arc details for existing characters. Emit a <<<CHARACTER ... CHARACTER>>> block for each character discovered or updated.",
+                    )
+                  }
+                  disabled={sending}
+                  title="Scan active chapter to create missing character cards and enrich existing ones"
+                >
+                  👤 Scan Characters
                 </button>
                 {activeSession && (
                   <button

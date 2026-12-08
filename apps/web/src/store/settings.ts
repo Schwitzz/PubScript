@@ -18,6 +18,22 @@ import { createUlid } from "@pubscript/core";
 export type Density = "compact" | "comfortable";
 export type IndentStyle = "none" | "minimal" | "standard" | "deep";
 
+export interface AIContextOptions {
+  includeChapter: boolean;
+  includeEntities: boolean;
+  includePlotBeats: boolean;
+  includeCraftRag: boolean;
+  autoTrackCharacters: boolean;
+}
+
+export const DEFAULT_AI_CONTEXT_OPTIONS: AIContextOptions = {
+  includeChapter: true,
+  includeEntities: true,
+  includePlotBeats: true,
+  includeCraftRag: true,
+  autoTrackCharacters: true,
+};
+
 export type ToolbarItemId =
   | "paragraph"
   | "fontFamily"
@@ -359,6 +375,8 @@ export interface AppSettings {
   enableCraftRag: boolean;
   customCraftResources: CraftResource[];
   disabledCraftResourceIds: string[];
+  // AI Studio Context Selector
+  aiContextOptions: AIContextOptions;
   // Local / Self-Hosted Server & Startup Settings
   serverEnabled: boolean;
   serverHost: string;
@@ -403,6 +421,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   enableCraftRag: true,
   customCraftResources: [],
   disabledCraftResourceIds: [],
+  // AI Studio Context Selector
+  aiContextOptions: DEFAULT_AI_CONTEXT_OPTIONS,
   // Local / Self-Hosted Server & Startup Settings
   serverEnabled: true,
   serverHost: "127.0.0.1",
@@ -459,6 +479,12 @@ function loadSettings(): AppSettings {
       disabledCraftResourceIds: Array.isArray(parsed.disabledCraftResourceIds)
         ? parsed.disabledCraftResourceIds.filter((id): id is string => typeof id === "string")
         : [],
+      aiContextOptions: {
+        ...DEFAULT_AI_CONTEXT_OPTIONS,
+        ...(parsed.aiContextOptions && typeof parsed.aiContextOptions === "object"
+          ? parsed.aiContextOptions
+          : {}),
+      },
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

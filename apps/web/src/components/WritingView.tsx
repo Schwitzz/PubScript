@@ -23,6 +23,7 @@ import {
 } from "../store/settings.js";
 import { ContextRail } from "../features/entities/ContextRail.js";
 import { MentionPopover } from "../features/entities/MentionPopover.js";
+import { cleanSuggestionNeedle, findFlexibleSpan } from "../features/ai/text-match.js";
 import { CheckPanel } from "./CheckPanel.js";
 import { useCheckService } from "../hooks/useCheckService.js";
 
@@ -289,33 +290,54 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
     }
 
     const children = Array.from(pmRoot.children) as HTMLElement[];
-    const normQuotes = (s: string) =>
-      s.replace(/[\u201C\u201D]/g, '"').replace(/[\u2018\u2019]/g, "'");
-
-    const needle = (highlightedText ?? "").trim().replace(/^["“]|["”]$/g, "").trim();
+    const needle = cleanSuggestionNeedle(highlightedText ?? "");
 
     if (needle) {
-      const normNeedle = normQuotes(needle).toLowerCase();
-      for (let i = 0; i < children.length; i++) {
+      // Search blocks starting near highlightedLine if provided so repeated
+      // phrases highlight the intended occurrence first.
+      const order = children.map((_, idx) => idx);
+      if (highlightedLine != null && highlightedLine >= 1) {
+        const nonEmptyDomIdx: number[] = [];
+        children.forEach((el, idx) => {
+          if ((el.textContent ?? "").trim().length > 0) nonEmptyDomIdx.push(idx);
+        });
+        const preferred =
+          nonEmptyDomIdx[highlightedLine - 1] ??
+          Math.min(highlightedLine - 1, Math.max(0, children.length - 1));
+        order.sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred));
+      }
+
+      for (const i of order) {
         const childEl = children[i]!;
         const textNodes: { node: Text; start: number; end: number }[] = [];
         let full = "";
-        const walker = document.createTreeWalker(childEl, NodeFilter.SHOW_TEXT);
+        const walker = document.createTreeWalker(
+          childEl,
+          NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+        );
         let cur = walker.nextNode();
         while (cur) {
-          const t = cur as Text;
-          const len = t.nodeValue?.length ?? 0;
-          if (len > 0) {
-            textNodes.push({ node: t, start: full.length, end: full.length + len });
-            full += t.nodeValue;
+          if (cur.nodeType === Node.TEXT_NODE) {
+            const t = cur as Text;
+            const len = t.nodeValue?.length ?? 0;
+            if (len > 0) {
+              textNodes.push({ node: t, start: full.length, end: full.length + len });
+              full += t.nodeValue;
+            }
+          } else if (
+            cur.nodeType === Node.ELEMENT_NODE &&
+            (cur as Element).tagName === "BR"
+          ) {
+            full += " ";
           }
           cur = walker.nextNode();
         }
         if (!full.trim()) continue;
 
-        const matchIdx = normQuotes(full).toLowerCase().indexOf(normNeedle);
-        if (matchIdx !== -1) {
-          const matchEnd = matchIdx + normNeedle.length;
+        const span = findFlexibleSpan(full, needle);
+        if (span) {
+          const matchIdx = span.index;
+          const matchEnd = span.index + span.length;
           setResolvedDomChildIdx(i + 1);
           if (typeof childEl.scrollIntoView === "function") {
             childEl.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -323,12 +345,24 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
 
           // Highlight the exact inline phrase/clause/sentence via CSS.highlights
           try {
-            const startEntry = textNodes.find((n) => matchIdx >= n.start && matchIdx < n.end);
-            const endEntry = textNodes.find((n) => matchEnd > n.start && matchEnd <= n.end);
+            const startEntry =
+              textNodes.find((n) => matchIdx >= n.start && matchIdx < n.end) ??
+              textNodes.find((n) => n.end > matchIdx);
+            const endEntry =
+              textNodes.find((n) => matchEnd > n.start && matchEnd <= n.end) ??
+              [...textNodes].reverse().find((n) => n.start < matchEnd);
             if (startEntry && endEntry && typeof Range !== "undefined") {
+              const startOffset = Math.max(
+                0,
+                Math.min(startEntry.node.length, matchIdx - startEntry.start),
+              );
+              const endOffset = Math.max(
+                0,
+                Math.min(endEntry.node.length, matchEnd - endEntry.start),
+              );
               const range = document.createRange();
-              range.setStart(startEntry.node, matchIdx - startEntry.start);
-              range.setEnd(endEntry.node, matchEnd - endEntry.start);
+              range.setStart(startEntry.node, startOffset);
+              range.setEnd(endEntry.node, endOffset);
               const HighlightCtor = (globalThis as unknown as {
                 Highlight?: new (...ranges: Range[]) => unknown;
               }).Highlight;
