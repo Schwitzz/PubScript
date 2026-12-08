@@ -195,6 +195,7 @@ interface ProjectStore {
   // --- Auto-Entity surface suggestion actions ---
   addSurfaceSuggestions: (items: SurfaceSuggestion[]) => number;
   acceptSurfaceSuggestion: (id: string) => Promise<boolean>;
+  mergeSurfaceSuggestion: (suggestionId: string, targetId: string) => Promise<boolean>;
   denySurfaceSuggestion: (id: string) => void;
   moveSurfaceSuggestionToNotes: (id: string) => Promise<boolean>;
 }
@@ -1662,6 +1663,90 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
 
       set((state) => {
         const next = state.surfaceSuggestions.filter((s) => s.id !== id);
+        persistSurfaceSuggestions(state.project?.id, next);
+        return { surfaceSuggestions: next };
+      });
+      return true;
+    },
+
+    mergeSurfaceSuggestion: async (suggestionId, targetId) => {
+      const sg = get().surfaceSuggestions.find((s) => s.id === suggestionId);
+      const { adapter, project, entities, plotBeats, board } = get();
+      if (!sg || !adapter || !project || !targetId) return false;
+
+      const appendUnique = (prev: string, incoming?: string): string => {
+        const next = (incoming ?? "").trim();
+        if (!next) return prev;
+        const cur = prev.trim();
+        if (!cur) return next;
+        if (cur.toLowerCase().includes(next.toLowerCase())) return cur;
+        return `${cur}\n${next}`;
+      };
+
+      if (sg.surface === "entities") {
+        const target = entities.find((e) => e.id === targetId);
+        if (!target) return false;
+
+        if ("fields" in target) {
+          const prevDesc = String(target.fields.description ?? "");
+          const nextDesc = appendUnique(prevDesc, sg.payload.description || sg.summary);
+          await get().updateEntity({
+            ...target,
+            fields: { ...target.fields, description: nextDesc },
+          });
+        } else if ("body" in target) {
+          await get().updateEntity({
+            ...target,
+            body: appendUnique(target.body, sg.summary),
+            tags: Array.from(new Set([...(target.tags ?? []), ...(sg.payload.tags ?? [])])),
+          });
+        } else {
+          const validRoles = new Set(["protagonist", "antagonist", "supporting", "minor", "narrator"]);
+          const validStatuses = new Set(["active", "inactive", "dead", "unseen"]);
+          await get().updateEntity({
+            ...target,
+            bio: appendUnique(target.bio, sg.payload.bio || sg.summary),
+            appearance: appendUnique(target.appearance, sg.payload.appearance),
+            voice: appendUnique(target.voice, sg.payload.voice),
+            arc: appendUnique(target.arc, sg.payload.arc),
+            role:
+              (!target.role || target.role === "supporting" || target.role === "minor") &&
+              sg.payload.role &&
+              validRoles.has(sg.payload.role.toLowerCase())
+                ? sg.payload.role.toLowerCase()
+                : target.role,
+            status:
+              sg.payload.status && validStatuses.has(sg.payload.status.toLowerCase())
+                ? sg.payload.status.toLowerCase()
+                : target.status,
+            tags: Array.from(new Set([...(target.tags ?? []), ...(sg.payload.tags ?? [])])),
+          });
+        }
+      } else if (sg.surface === "plot" || sg.surface === "timeline") {
+        const beat = plotBeats.find((b) => b.id === targetId);
+        if (!beat) return false;
+        await get().savePlotBeat({
+          ...beat,
+          body: appendUnique(beat.body, sg.summary),
+        });
+      } else if (sg.surface === "whiteboard") {
+        if (!board) await get().loadBoard();
+        const node = get().board?.nodes.find((n) => n.id === targetId);
+        if (!node) return false;
+        const prevBody = String(node.data?.body ?? node.data?.text ?? "");
+        const mergedBody = appendUnique(prevBody, sg.summary);
+        await get().updateBoardNode({
+          ...node,
+          data: {
+            ...node.data,
+            body: mergedBody,
+            text: mergedBody,
+          },
+        });
+      }
+
+      set((state) => {
+        const next = state.surfaceSuggestions.filter((s) => s.id !== suggestionId);
         persistSurfaceSuggestions(state.project?.id, next);
         return { surfaceSuggestions: next };
       });

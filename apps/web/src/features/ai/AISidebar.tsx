@@ -831,11 +831,23 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
         })
         .filter(Boolean);
 
+      const allChaptersText = ctxOpts.includeAllChapters
+        ? chapters
+            .map((ch) => {
+              const lines = extractChapterLines(ch.doc as { content?: Array<Record<string, unknown>> });
+              const body = lines.map((l) => `[Line ${l.lineNumber}] ${l.text}`).join("\n");
+              return `=== Chapter: ${ch.title} (${lines.length} lines) ===\n${body}`;
+            })
+            .join("\n\n")
+        : "";
+
       const contextText = [
         `Project: ${project?.title ?? "Untitled"}`,
-        ctxOpts.includeChapter && activeChapter
-          ? `Active Chapter: ${activeChapter.title} (${chapterLines.length} lines)\n${numberedChapterText}`
-          : "",
+        ctxOpts.includeAllChapters && allChaptersText
+          ? `All Chapters (${chapters.length}):\n${allChaptersText}`
+          : ctxOpts.includeChapter && activeChapter
+            ? `Active Chapter: ${activeChapter.title} (${chapterLines.length} lines)\n${numberedChapterText}`
+            : "",
         ctxOpts.includeEntities && characterSummaries.length > 0
           ? `Existing Characters:\n- ${characterSummaries.join("\n- ")}`
           : ctxOpts.includeEntities
@@ -1399,7 +1411,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
             onClick={() => setShowContextMenu((v) => !v)}
             style={{ fontSize: 11.5, padding: "3px 8px" }}
           >
-            Context ({Object.values(ctxOpts).filter(Boolean).length}/4) ▾
+            Context ▾
           </button>
           {showContextMenu && (
             <div
@@ -1415,6 +1427,19 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
                   onChange={() => toggleContextOption("includeChapter")}
                 />
                 <span>Active Chapter Text</span>
+              </label>
+              <label className="ps-ai-context-item">
+                <input
+                  type="checkbox"
+                  checked={ctxOpts.includeAllChapters}
+                  onChange={() => toggleContextOption("includeAllChapters")}
+                />
+                <span>
+                  All Chapters{" "}
+                  <span style={{ fontSize: 10.5, color: "var(--ps-text-muted)" }}>
+                    (may exceed ctx)
+                  </span>
+                </span>
               </label>
               <label className="ps-ai-context-item">
                 <input

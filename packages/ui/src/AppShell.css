@@ -1428,6 +1428,14 @@ body {
   flex-wrap: wrap;
   margin-top: 2px;
 }
+.ps-surface-merge-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ps-border);
+}
 .ps-ai-diff-original {
   font-size: 12px;
   padding: 7px 9px;

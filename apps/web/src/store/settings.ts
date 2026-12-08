@@ -21,6 +21,7 @@ export type IndentStyle = "none" | "minimal" | "standard" | "deep";
 
 export interface AIContextOptions {
   includeChapter: boolean;
+  includeAllChapters: boolean;
   includeEntities: boolean;
   includePlotBeats: boolean;
   includeCraftRag: boolean;
@@ -28,6 +29,7 @@ export interface AIContextOptions {
 
 export const DEFAULT_AI_CONTEXT_OPTIONS: AIContextOptions = {
   includeChapter: true,
+  includeAllChapters: false,
   includeEntities: true,
   includePlotBeats: true,
   includeCraftRag: true,
@@ -513,10 +515,26 @@ function loadSettings(): AppSettings {
         ? parsed.disabledCraftResourceIds.filter((id): id is string => typeof id === "string")
         : [],
       aiContextOptions: {
-        ...DEFAULT_AI_CONTEXT_OPTIONS,
-        ...(parsed.aiContextOptions && typeof parsed.aiContextOptions === "object"
-          ? parsed.aiContextOptions
-          : {}),
+        includeChapter:
+          typeof parsed.aiContextOptions?.includeChapter === "boolean"
+            ? parsed.aiContextOptions.includeChapter
+            : DEFAULT_AI_CONTEXT_OPTIONS.includeChapter,
+        includeAllChapters:
+          typeof parsed.aiContextOptions?.includeAllChapters === "boolean"
+            ? parsed.aiContextOptions.includeAllChapters
+            : DEFAULT_AI_CONTEXT_OPTIONS.includeAllChapters,
+        includeEntities:
+          typeof parsed.aiContextOptions?.includeEntities === "boolean"
+            ? parsed.aiContextOptions.includeEntities
+            : DEFAULT_AI_CONTEXT_OPTIONS.includeEntities,
+        includePlotBeats:
+          typeof parsed.aiContextOptions?.includePlotBeats === "boolean"
+            ? parsed.aiContextOptions.includePlotBeats
+            : DEFAULT_AI_CONTEXT_OPTIONS.includePlotBeats,
+        includeCraftRag:
+          typeof parsed.aiContextOptions?.includeCraftRag === "boolean"
+            ? parsed.aiContextOptions.includeCraftRag
+            : DEFAULT_AI_CONTEXT_OPTIONS.includeCraftRag,
       },
       autoEntityTargets:
         Array.isArray(parsed.autoEntityTargets) && parsed.autoEntityTargets.length > 0
