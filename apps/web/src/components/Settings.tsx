@@ -854,20 +854,36 @@ export function Settings() {
           )}
 
           {s.enableGrammarCheck && s.grammarProvider === "languagetool" && (
-            <div className="ps-settings-row">
-              <div style={{ flex: 1 }}>
-                <div className="ps-settings-label">LanguageTool API key</div>
-                <div className="ps-settings-desc">
-                  Optional — uses the public or local endpoint without a key.
+            <>
+              <div className="ps-settings-row">
+                <div style={{ flex: 1 }}>
+                  <div className="ps-settings-label">LanguageTool Server URL</div>
+                  <div className="ps-settings-desc">
+                    Defaults to https://api.languagetool.org — or enter http://localhost:8010 for self-hosted Docker.
+                  </div>
                 </div>
+                <Input
+                  type="text"
+                  placeholder="https://api.languagetool.org"
+                  value={s.grammarServerUrl}
+                  onChange={(e) => set({ grammarServerUrl: e.target.value })}
+                />
               </div>
-              <Input
-                type="password"
-                placeholder="Optional API key"
-                value={s.grammarApiKey}
-                onChange={(e) => set({ grammarApiKey: e.target.value })}
-              />
-            </div>
+              <div className="ps-settings-row">
+                <div style={{ flex: 1 }}>
+                  <div className="ps-settings-label">LanguageTool API key</div>
+                  <div className="ps-settings-desc">
+                    Optional — uses the public or local endpoint without a key.
+                  </div>
+                </div>
+                <Input
+                  type="password"
+                  placeholder="Optional API key"
+                  value={s.grammarApiKey}
+                  onChange={(e) => set({ grammarApiKey: e.target.value })}
+                />
+              </div>
+            </>
           )}
         </div>
       )}

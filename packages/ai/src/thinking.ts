@@ -88,3 +88,113 @@ export function reasoningBudgetTokens(thinking?: ThinkingConfig): number {
   }
   return typeof thinking.budget === "number" ? thinking.budget : 2048;
 }
+
+export interface ThinkTagSegment {
+  kind: "text" | "reasoning";
+  value: string;
+}
+
+const OPEN_TAGS = ["<think>", "<thought>"];
+const CLOSE_TAGS = ["</think>", "</thought>"];
+
+function longestTagPrefixSuffix(text: string, tags: string[]): number {
+  const lower = text.toLowerCase();
+  let best = 0;
+  for (const tag of tags) {
+    const maxLen = Math.min(tag.length - 1, lower.length);
+    for (let len = maxLen; len >= 1; len--) {
+      if (lower.endsWith(tag.slice(0, len)) && len > best) {
+        best = len;
+      }
+    }
+  }
+  return best;
+}
+
+function findNextTag(
+  text: string,
+  tags: string[],
+): { index: number; length: number } | null {
+  const lower = text.toLowerCase();
+  let bestIdx = -1;
+  let bestLen = 0;
+  for (const tag of tags) {
+    const idx = lower.indexOf(tag);
+    if (idx !== -1 && (bestIdx === -1 || idx < bestIdx)) {
+      bestIdx = idx;
+      bestLen = tag.length;
+    }
+  }
+  return bestIdx === -1 ? null : { index: bestIdx, length: bestLen };
+}
+
+/**
+ * Stateful streaming splitter for inline `<think>...</think>` / `<thought>...</thought>`
+ * blocks emitted inside `content` tokens by local reasoning models (DeepSeek-R1,
+ * Qwen3, QwQ, llama.cpp, Ollama, etc.). Handles tags split across chunk boundaries.
+ */
+export class ThinkTagParser {
+  private inThink = false;
+  private pending = "";
+
+  push(chunk: string): ThinkTagSegment[] {
+    if (!chunk) return [];
+    // Fast path when no tag is active or starting
+    if (!this.inThink && !this.pending && !chunk.includes("<")) {
+      return [{ kind: "text", value: chunk }];
+    }
+
+    const out: ThinkTagSegment[] = [];
+    let buf = this.pending + chunk;
+    this.pending = "";
+
+    while (buf.length > 0) {
+      const targetTags = this.inThink ? CLOSE_TAGS : OPEN_TAGS;
+      const found = findNextTag(buf, targetTags);
+      if (found) {
+        if (found.index > 0) {
+          out.push({
+            kind: this.inThink ? "reasoning" : "text",
+            value: buf.slice(0, found.index),
+          });
+        }
+        this.inThink = !this.inThink;
+        buf = buf.slice(found.index + found.length);
+        continue;
+      }
+
+      const holdLen = longestTagPrefixSuffix(buf, targetTags);
+      const emitEnd = buf.length - holdLen;
+      if (emitEnd > 0) {
+        out.push({
+          kind: this.inThink ? "reasoning" : "text",
+          value: buf.slice(0, emitEnd),
+        });
+      }
+      this.pending = holdLen > 0 ? buf.slice(emitEnd) : "";
+      break;
+    }
+
+    return out;
+  }
+
+  flush(): ThinkTagSegment[] {
+    if (!this.pending) return [];
+    const value = this.pending;
+    this.pending = "";
+    return [{ kind: this.inThink ? "reasoning" : "text", value }];
+  }
+}
+
+/** Split a complete string into combined `{ text, reasoning }` using `<think>`/`<thought>` tags. */
+export function splitThinkTags(raw: string): { text: string; reasoning: string } {
+  const parser = new ThinkTagParser();
+  const segments = [...parser.push(raw), ...parser.flush()];
+  let text = "";
+  let reasoning = "";
+  for (const seg of segments) {
+    if (seg.kind === "reasoning") reasoning += seg.value;
+    else text += seg.value;
+  }
+  return { text, reasoning };
+}

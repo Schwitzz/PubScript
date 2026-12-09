@@ -2,11 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AIStore,
   AgentController,
+  ThinkTagParser,
   createIndexedDBPersistence,
   createInMemoryPersistence,
   formatCraftReferencesForPrompt,
   isSafeCraftUrl,
+  parseSSEEvent,
+  readSSEEvents,
   retrieveCraftResources,
+  type AgentStatus,
+  type CompletionUsage,
   type CraftResource,
 } from "@pubscript/ai";
 import {
@@ -387,6 +392,54 @@ function buildLineBasedFallback(opts: {
   return { replyText, suggestions, thinkingText };
 }
 
+function isLocalHostname(host: string): boolean {
+  const h = host.trim().toLowerCase();
+  return !h || h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
+}
+
+function shouldPreferHostProxy(baseUrl: string): boolean {
+  if (typeof window === "undefined") return false;
+  const pageHost = window.location.hostname;
+  if (isLocalHostname(pageHost)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(baseUrl);
+    if (isLocalHostname(parsed.hostname)) {
+      return true;
+    }
+    if (window.location.protocol === "https:" && parsed.protocol === "http:") {
+      return true;
+    }
+  } catch {
+    /* ignore invalid url */
+  }
+  return false;
+}
+
+function formatStreamingReplyPreview(raw: string): {
+  previewText: string;
+  hasPendingSuggestionBlock: boolean;
+} {
+  if (!raw) return { previewText: "", hasPendingSuggestionBlock: false };
+  const cleanedComplete = raw
+    .replace(/<<<SUGGESTION\b[\s\S]*?(?:SUGGESTION>>>|>>>)/gi, "")
+    .replace(/<<<SURFACE_SUGGESTION\b[\s\S]*?(?:SURFACE_SUGGESTION>>>|>>>)/gi, "");
+  const trailingIdx = cleanedComplete.search(/<<<(?:SURFACE_)?SUGGESTION\b/i);
+  if (trailingIdx !== -1) {
+    return {
+      previewText: cleanedComplete.slice(0, trailingIdx).trim(),
+      hasPendingSuggestionBlock: true,
+    };
+  }
+  const hasCompleteBlock =
+    raw.length !== cleanedComplete.length && /<<<(?:SURFACE_)?SUGGESTION\b/i.test(raw);
+  return {
+    previewText: cleanedComplete.trim(),
+    hasPendingSuggestionBlock: hasCompleteBlock,
+  };
+}
+
 export interface AISidebarProps {
   /** When true, renders full-width for the /ai route instead of a docked right rail. */
   fullPage?: boolean;
@@ -458,8 +511,10 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
   const [draftEdits, setDraftEdits] = useState<Record<string, string>>({});
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [streamingPhase, setStreamingPhase] = useState<AgentStatus | "connecting">("idle");
   const [thinkingStage, setThinkingStage] = useState<string>("");
   const [thinkingTrace, setThinkingTrace] = useState<string>("");
+  const [streamingReply, setStreamingReply] = useState<string>("");
   const [thinkingElapsedMs, setThinkingElapsedMs] = useState<number>(0);
   const [reloading, setReloading] = useState(false);
   const [newNoteKind, setNewNoteKind] = useState<NoteKind>("general");
@@ -473,13 +528,16 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
     Math.abs(storedWidth - DEFAULT_AI_SIDEBAR_WIDTH) <= 1,
   );
 
-  // Telemetry stats: tokens/sec (t/s) & last output token count
+  // Telemetry stats: decode tokens/sec (t/s), output token count, and TTFT
   const [tokensPerSec, setTokensPerSec] = useState<number | null>(null);
   const [lastOutputTokens, setLastOutputTokens] = useState<number>(0);
+  const [lastTtftMs, setLastTtftMs] = useState<number | null>(null);
   // Craft RAG references matched for each assistant reply
   const [craftRefsByMsgId, setCraftRefsByMsgId] = useState<Record<string, CraftResource[]>>({});
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const thinkingScrollRef = useRef<HTMLDivElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const activeChapter = useMemo(
     () => chapters.find((c) => c.id === activeChapterId) ?? chapters[0] ?? null,
@@ -724,10 +782,26 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
     if (scrollRef.current && typeof scrollRef.current.scrollTo === "function") {
       scrollRef.current.scrollTo({
         top: scrollRef.current.scrollHeight,
-        behavior: "smooth",
+        behavior: sending ? "auto" : "smooth",
       });
     }
-  }, [messages, sending, thinkingStage]);
+  }, [messages, sending, thinkingStage, thinkingTrace, streamingReply]);
+
+  useEffect(() => {
+    if (
+      thinkingScrollRef.current &&
+      typeof thinkingScrollRef.current.scrollTo === "function"
+    ) {
+      thinkingScrollRef.current.scrollTo({
+        top: thinkingScrollRef.current.scrollHeight,
+        behavior: "auto",
+      });
+    }
+  }, [thinkingTrace]);
+
+  const handleStopGeneration = () => {
+    abortControllerRef.current?.abort();
+  };
 
   const handleLoadReload = async () => {
     setReloading(true);
@@ -800,11 +874,15 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
     }
 
     const startTime = performance.now();
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
     setSending(true);
+    setStreamingPhase("connecting");
     setThinkingStage(
       `Reading ${chapterLines.length} numbered line${chapterLines.length === 1 ? "" : "s"} in "${activeChapter?.title ?? "Chapter"}"…`,
     );
     setThinkingTrace("");
+    setStreamingReply("");
 
     try {
       await aiStore.addMessage(sessionId, {
@@ -883,11 +961,70 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
         .join("\n\n");
 
       let assistantReply = "";
+      let capturedReasoning = "";
       let parsedSuggestions: ParsedLineSuggestion[] = [];
+      let providerUsage: CompletionUsage | null = null;
+      let wasAborted = false;
 
       setThinkingStage(
-        `${activeAgent.name} (${activeModel}) is analyzing lines & reasoning through prompt…`,
+        `Connecting to ${activeProvider.name} (${activeModel})…`,
       );
+
+      let accText = "";
+      let accReasoning = "";
+      let rawModelOutputForTokens = "";
+      let receivedAnyChunk = false;
+      let requestSentTime = performance.now();
+      let firstTokenTime: number | null = null;
+      let streamEndTime: number | null = null;
+      let lastTelemetryUpdateTime = 0;
+
+      const updateLiveTelemetry = (force = false) => {
+        const now = performance.now();
+        if (firstTokenTime === null) {
+          firstTokenTime = now;
+          setLastTtftMs(Math.max(0, Math.round(firstTokenTime - requestSentTime)));
+        }
+        if (!force && now - lastTelemetryUpdateTime < 120) {
+          return;
+        }
+        lastTelemetryUpdateTime = now;
+        const liveTok = countTokens(accReasoning + accText);
+        const decodeMs = now - firstTokenTime;
+        const elapsedSec =
+          decodeMs >= 40
+            ? decodeMs / 1000
+            : Math.max(0.08, (now - requestSentTime) / 1000);
+        setLastOutputTokens(liveTok);
+        setTokensPerSec(Number((liveTok / elapsedSec).toFixed(1)));
+      };
+
+      const pushReasoningDelta = (delta: string) => {
+        if (!delta) return;
+        receivedAnyChunk = true;
+        accReasoning += delta;
+        setStreamingPhase("thinking");
+        setThinkingStage(`${activeAgent.name} (${activeModel}) is thinking…`);
+        setThinkingTrace(accReasoning);
+        updateLiveTelemetry();
+      };
+
+      const pushTextDelta = (delta: string) => {
+        if (!delta) return;
+        receivedAnyChunk = true;
+        accText += delta;
+        setStreamingPhase("streaming");
+        setThinkingStage(`${activeAgent.name} (${activeModel}) is streaming response…`);
+        setStreamingReply(accText);
+        updateLiveTelemetry();
+      };
+
+      const thinkingCfg = activeAgent.thinkingEnabled
+        ? {
+            enabled: true,
+            effort: activeAgent.thinkingEffort,
+          }
+        : undefined;
 
       try {
         const historyMsgs = (await aiStore.listMessages(sessionId)).map((m) => ({
@@ -904,10 +1041,115 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
             : m,
         );
 
-        let rawModelText = "";
-        let rawReasoning: string | undefined;
+        const requestMessages = [
+          {
+            role: "system" as const,
+            content: systemPromptWithLines,
+          },
+          ...messagesWithContext,
+        ];
 
-        try {
+        const runHostStreamProxy = async () => {
+          const authToken =
+            typeof localStorage !== "undefined"
+              ? localStorage.getItem("pubscript.auth.token")
+              : null;
+          const headers: Record<string, string> = {
+            "Content-Type": "application/json",
+            ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+          };
+          const payload = {
+            kind: activeProvider.kind,
+            baseUrl: activeProvider.baseUrl,
+            apiKey: activeProvider.apiKey,
+            model: activeModel,
+            messages: requestMessages,
+            temperature: activeAgent.temperature,
+            maxTokens: activeAgent.maxTokens,
+            stream: true,
+            ...(thinkingCfg ? { thinking: thinkingCfg } : {}),
+          };
+
+          let proxyRes = await fetch("/api/ai/chat/stream", {
+            method: "POST",
+            credentials: "include",
+            headers,
+            signal: abortController.signal,
+            body: JSON.stringify(payload),
+          });
+
+          if (proxyRes.status === 404) {
+            // Backward compatibility with an older server lacking /stream
+            proxyRes = await fetch("/api/ai/chat", {
+              method: "POST",
+              credentials: "include",
+              headers,
+              signal: abortController.signal,
+              body: JSON.stringify({ ...payload, stream: false }),
+            });
+          }
+
+          if (!proxyRes.ok) {
+            throw new Error(`AI proxy returned ${proxyRes.status}`);
+          }
+
+          const contentType = proxyRes.headers?.get?.("content-type") ?? "";
+          if (contentType.includes("text/event-stream") && proxyRes.body) {
+            const proxyThinkParser = new ThinkTagParser();
+            for await (const rawEv of readSSEEvents(
+              proxyRes.body as ReadableStream<Uint8Array<ArrayBuffer>>,
+            )) {
+              if (abortController.signal.aborted) break;
+              if (rawEv === "[DONE]") break;
+              const ev = parseSSEEvent<{
+                type?: string;
+                status?: string;
+                reasoning?: string;
+                text?: string;
+                usage?: CompletionUsage;
+                error?: string;
+              }>(rawEv);
+              if (!ev) continue;
+              if (ev.type === "status") {
+                if (ev.status === "connecting") {
+                  setStreamingPhase("connecting");
+                  setThinkingStage(`Connecting to ${activeProvider.name} (${activeModel}) via host…`);
+                } else if (ev.status === "thinking") {
+                  setStreamingPhase("thinking");
+                  setThinkingStage(`${activeAgent.name} (${activeModel}) is thinking…`);
+                } else if (ev.status === "streaming") {
+                  setStreamingPhase("streaming");
+                  setThinkingStage(`${activeAgent.name} (${activeModel}) is streaming response…`);
+                }
+              } else if (ev.type === "reasoning" && ev.reasoning) {
+                pushReasoningDelta(ev.reasoning);
+              } else if (ev.type === "text" && ev.text) {
+                for (const seg of proxyThinkParser.push(ev.text)) {
+                  if (seg.kind === "reasoning") pushReasoningDelta(seg.value);
+                  else pushTextDelta(seg.value);
+                }
+              } else if (ev.type === "done" && ev.usage) {
+                providerUsage = ev.usage;
+              } else if (ev.type === "error") {
+                throw new Error(ev.error || "Host AI proxy stream failed");
+              }
+            }
+            for (const seg of proxyThinkParser.flush()) {
+              if (seg.kind === "reasoning") pushReasoningDelta(seg.value);
+              else pushTextDelta(seg.value);
+            }
+            return;
+          }
+
+          const proxyJson = (await proxyRes.json()) as {
+            text?: string;
+            reasoning?: string;
+          };
+          if (proxyJson.reasoning) pushReasoningDelta(proxyJson.reasoning);
+          if (proxyJson.text) pushTextDelta(proxyJson.text);
+        };
+
+        const runDirectStream = async () => {
           const controller = new AgentController({
             id: activeProvider.id,
             kind: activeProvider.kind,
@@ -917,73 +1159,96 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
             temperature: activeAgent.temperature,
             maxTokens: activeAgent.maxTokens,
             contextWindow: Math.max(activeAgent.contextWindow || 32768, 32768),
-            ...(activeAgent.thinkingEnabled
-              ? {
-                  thinking: {
-                    enabled: true,
-                    effort: activeAgent.thinkingEffort,
-                  },
-                }
-              : {}),
+            ...(thinkingCfg ? { thinking: thinkingCfg } : {}),
           });
 
-          const { result } = await controller.collect(
-            [
-              {
-                role: "system",
-                content: systemPromptWithLines,
-              },
-              ...messagesWithContext,
-            ],
+          const thinkParser = new ThinkTagParser();
+          const { result, usage } = await controller.collect(
+            requestMessages,
             {
               temperature: activeAgent.temperature,
               maxTokens: activeAgent.maxTokens,
+              signal: abortController.signal,
+              ...(thinkingCfg ? { thinking: thinkingCfg } : {}),
+            },
+            {
+              onStatus: (status) => {
+                setStreamingPhase(status);
+                if (status === "thinking") {
+                  setThinkingStage(`${activeAgent.name} (${activeModel}) is thinking…`);
+                } else if (status === "streaming") {
+                  setThinkingStage(
+                    receivedAnyChunk
+                      ? `${activeAgent.name} (${activeModel}) is streaming response…`
+                      : `Waiting for ${activeModel} to start responding…`,
+                  );
+                } else if (status === "retrying") {
+                  setThinkingStage(`Provider rate-limited — retrying ${activeModel}…`);
+                }
+              },
+              onReasoning: (delta) => {
+                pushReasoningDelta(delta);
+              },
+              onText: (delta) => {
+                for (const seg of thinkParser.push(delta)) {
+                  if (seg.kind === "reasoning") pushReasoningDelta(seg.value);
+                  else pushTextDelta(seg.value);
+                }
+              },
+              onUsage: (u) => {
+                providerUsage = u;
+              },
             },
           );
-          rawModelText = result.text.trim();
-          rawReasoning = result.reasoning;
-        } catch {
-          // Fallback to Host Server AI Proxy (/api/ai/chat) so providers running on
-          // the Host Machine (e.g. Ollama/llama.cpp on localhost) work from remote
-          // browsers and mobile devices without CORS or localhost errors.
-          const authToken =
-            typeof localStorage !== "undefined"
-              ? localStorage.getItem("pubscript.auth.token")
-              : null;
-          const proxyRes = await fetch("/api/ai/chat", {
-            method: "POST",
-            credentials: "include",
-            headers: {
-              "Content-Type": "application/json",
-              ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-            },
-            body: JSON.stringify({
-              kind: activeProvider.kind,
-              baseUrl: activeProvider.baseUrl,
-              apiKey: activeProvider.apiKey,
-              model: activeModel,
-              messages: [
-                { role: "system", content: systemPromptWithLines },
-                ...messagesWithContext,
-              ],
-              temperature: activeAgent.temperature,
-              maxTokens: activeAgent.maxTokens,
-            }),
-          });
-          if (!proxyRes.ok) {
-            throw new Error(`AI proxy returned ${proxyRes.status}`);
+
+          for (const seg of thinkParser.flush()) {
+            if (seg.kind === "reasoning") pushReasoningDelta(seg.value);
+            else pushTextDelta(seg.value);
           }
-          const proxyJson = (await proxyRes.json()) as {
-            text?: string;
-            reasoning?: string;
-          };
-          rawModelText = (proxyJson.text ?? "").trim();
-          rawReasoning = proxyJson.reasoning;
+
+          if (!accText && result.text) {
+            accText = result.text;
+          }
+          if (!accReasoning && result.reasoning) {
+            accReasoning = result.reasoning;
+            setThinkingTrace(accReasoning);
+          }
+          if (!providerUsage && usage.total > 0) {
+            providerUsage = usage;
+          }
+        };
+
+        requestSentTime = performance.now();
+        if (shouldPreferHostProxy(activeProvider.baseUrl)) {
+          await runHostStreamProxy();
+        } else {
+          try {
+            await runDirectStream();
+          } catch (directErr) {
+            if (
+              abortController.signal.aborted ||
+              (directErr instanceof Error && directErr.name === "AbortError") ||
+              receivedAnyChunk
+            ) {
+              throw directErr;
+            }
+            // Fallback to Host Server Streaming Proxy (/api/ai/chat/stream) so providers
+            // running on the Host Machine (e.g. Ollama/llama.cpp on localhost) work from
+            // remote browsers and CORS-restricted origins with full streaming.
+            setThinkingStage(`Direct connection unavailable — streaming via host server…`);
+            requestSentTime = performance.now();
+            await runHostStreamProxy();
+          }
         }
 
-        if (rawReasoning) {
-          setThinkingTrace(rawReasoning);
+        const rawModelText = accText.trim();
+        streamEndTime = performance.now();
+        rawModelOutputForTokens = accReasoning + accText;
+        capturedReasoning = accReasoning.trim();
+        if (capturedReasoning) {
+          setThinkingTrace(capturedReasoning);
         }
+
         if (isAutoEntity) {
           const surfaceParsed = parseSurfaceSuggestionBlocks(
             rawModelText,
@@ -1019,8 +1284,21 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
           assistantReply = extracted.cleanText || rawModelText;
           parsedSuggestions = extracted.parsed;
         }
-      } catch {
-        if (isAutoEntity) {
+      } catch (err) {
+        if (
+          abortController.signal.aborted ||
+          (err instanceof Error && err.name === "AbortError")
+        ) {
+          wasAborted = true;
+          capturedReasoning = accReasoning.trim();
+          const partialPreview = formatStreamingReplyPreview(accText).previewText;
+          if (partialPreview) {
+            assistantReply = `${partialPreview}\n\n[Generation stopped]`;
+          } else if (capturedReasoning) {
+            assistantReply = "[Generation stopped during reasoning]";
+          }
+          toast.info("AI generation stopped");
+        } else if (isAutoEntity) {
           const fullText = chapterLines.map((l) => l.text).join("\n");
           const fallbackItems = buildFallbackSurfaceSuggestions({
             chapterTitle: activeChapter?.title ?? "Chapter 1",
@@ -1051,6 +1329,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
             chapterLines,
             characterNames,
           });
+          capturedReasoning = fallback.thinkingText;
           setThinkingTrace(fallback.thinkingText);
           setThinkingStage("Formulating line-numbered suggestions…");
           await new Promise((r) => setTimeout(r, 400));
@@ -1063,48 +1342,76 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
         }
       }
 
-      // Clear previous pending suggestions in this session before adding fresh ones
-      // so suggestions always refresh cleanly on every new prompt and never duplicate.
-      if (typeof aiStore.clearPendingSuggestions === "function") {
-        await aiStore.clearPendingSuggestions(sessionId);
-      }
-      setFocusedIndex(0);
+      if (!wasAborted) {
+        // Clear previous pending suggestions in this session before adding fresh ones
+        // so suggestions always refresh cleanly on every new prompt and never duplicate.
+        if (typeof aiStore.clearPendingSuggestions === "function") {
+          await aiStore.clearPendingSuggestions(sessionId);
+        }
+        setFocusedIndex(0);
 
-      for (const item of parsedSuggestions) {
-        await aiStore.addSuggestion(sessionId, {
-          sessionId,
-          kind: item.kind,
-          title: item.title,
-          text: item.newText,
-          newText: item.newText,
-          originalText: item.originalText,
-          lineNumber: item.lineNumber,
-          ...(activeChapter?.id ? { chapterId: activeChapter.id } : {}),
-          summary: item.summary,
-          status: "pending",
-        });
+        for (const item of parsedSuggestions) {
+          await aiStore.addSuggestion(sessionId, {
+            sessionId,
+            kind: item.kind,
+            title: item.title,
+            text: item.newText,
+            newText: item.newText,
+            originalText: item.originalText,
+            lineNumber: item.lineNumber,
+            ...(activeChapter?.id ? { chapterId: activeChapter.id } : {}),
+            summary: item.summary,
+            status: "pending",
+          });
+        }
       }
 
+      const resolvedStreamEnd = streamEndTime ?? performance.now();
+      const elapsedMs = Math.round(resolvedStreamEnd - startTime);
       if (assistantReply) {
-        const savedMsg = await aiStore.addMessage(sessionId, {
+        const updatedSess = await aiStore.addMessage(sessionId, {
           role: "assistant",
           content: assistantReply,
+          ...(capturedReasoning ? { reasoning: capturedReasoning } : {}),
+          thinkingMs: elapsedMs,
         });
-        if (craftMatches.length > 0 && savedMsg?.id) {
+        const savedAssistantMsg = updatedSess.messages[updatedSess.messages.length - 1];
+        if (craftMatches.length > 0 && savedAssistantMsg?.id) {
           setCraftRefsByMsgId((prev) => ({
             ...prev,
-            [savedMsg.id]: craftMatches.map((m) => m.resource),
+            [savedAssistantMsg.id]: craftMatches.map((m) => m.resource),
           }));
         }
       }
 
-      const elapsedSec = Math.max(0.08, (performance.now() - startTime) / 1000);
-      const outTok = countTokens(
-        assistantReply +
-          parsedSuggestions.map((s) => `${s.title} ${s.newText} ${s.summary}`).join(" "),
+      const resolvedUsage = providerUsage as CompletionUsage | null;
+      const measuredTokens = countTokens(
+        rawModelOutputForTokens ||
+          capturedReasoning +
+            assistantReply +
+            parsedSuggestions.map((s) => `${s.title} ${s.newText} ${s.summary}`).join(" "),
       );
+      const outTok =
+        resolvedUsage && resolvedUsage.completionTokens > 0
+          ? resolvedUsage.completionTokens
+          : measuredTokens;
+
+      const decodeDurationSec =
+        resolvedUsage?.completionMs && resolvedUsage.completionMs > 0
+          ? resolvedUsage.completionMs / 1000
+          : firstTokenTime !== null && resolvedStreamEnd - firstTokenTime >= 40
+            ? (resolvedStreamEnd - firstTokenTime) / 1000
+            : Math.max(0.08, (resolvedStreamEnd - requestSentTime) / 1000);
+
+      if (resolvedUsage?.promptMs !== undefined) {
+        setLastTtftMs(Math.round(resolvedUsage.promptMs));
+      }
+      const finalTps =
+        resolvedUsage?.tokensPerSec && resolvedUsage.tokensPerSec > 0
+          ? resolvedUsage.tokensPerSec
+          : Number((outTok / Math.max(0.05, decodeDurationSec)).toFixed(1));
       setLastOutputTokens(outTok);
-      setTokensPerSec(Number((outTok / elapsedSec).toFixed(1)));
+      setTokensPerSec(finalTps);
 
       setMessages(await aiStore.listMessages(sessionId));
       const updatedSuggestions = await aiStore.listSuggestions(sessionId);
@@ -1120,8 +1427,11 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
         }
       }
     } finally {
+      abortControllerRef.current = null;
       setSending(false);
+      setStreamingPhase("idle");
       setThinkingStage("");
+      setStreamingReply("");
     }
   };
 
@@ -1721,6 +2031,15 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
                   <div className="ps-ai-msg-role">
                     {m.role === "user" ? "You" : activeAgent.name}
                   </div>
+                  {m.role === "assistant" && m.reasoning && (
+                    <details className="ps-ai-thought-details">
+                      <summary>
+                        Thought process
+                        {m.thinkingMs ? ` (${(m.thinkingMs / 1000).toFixed(1)}s)` : ""}
+                      </summary>
+                      <div className="ps-ai-thought-body">{m.reasoning}</div>
+                    </details>
+                  )}
                   <div className="ps-ai-msg-text">
                     {renderMessageWithLineLinks(m.content)}
                   </div>
@@ -1752,28 +2071,68 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
               ))
             )}
 
-            {/* Live Thinking Indicator */}
-            {sending && (
-              <div className="ps-ai-thinking" role="status" aria-live="polite">
-                <div className="ps-ai-thinking-head">
-                  <span className="ps-ai-thinking-dots" aria-hidden="true">
-                    <span />
-                    <span />
-                    <span />
-                  </span>
-                  <strong>{activeAgent.name} is thinking…</strong>
-                  <span className="ps-ai-thinking-timer">
-                    {(thinkingElapsedMs / 1000).toFixed(1)}s
-                  </span>
-                </div>
-                <div className="ps-ai-thinking-stage">
-                  {thinkingStage || "Working through prompt…"}
-                </div>
-                {thinkingTrace && (
-                  <div className="ps-ai-thinking-trace">{thinkingTrace}</div>
-                )}
-              </div>
-            )}
+            {/* Live Thinking & Streaming Indicator */}
+            {sending && (() => {
+              const { previewText, hasPendingSuggestionBlock } =
+                formatStreamingReplyPreview(streamingReply);
+              const phaseTitle =
+                streamingPhase === "streaming"
+                  ? `${activeAgent.name} is streaming…`
+                  : streamingPhase === "retrying"
+                    ? `${activeAgent.name} is retrying…`
+                    : streamingPhase === "connecting"
+                      ? `${activeAgent.name} is connecting…`
+                      : `${activeAgent.name} is thinking…`;
+              return (
+                <>
+                  <div className="ps-ai-thinking" role="status" aria-live="polite">
+                    <div className="ps-ai-thinking-head">
+                      <span className="ps-ai-thinking-dots" aria-hidden="true">
+                        <span />
+                        <span />
+                        <span />
+                      </span>
+                      <strong>{phaseTitle}</strong>
+                      <span className="ps-ai-thinking-timer">
+                        {(thinkingElapsedMs / 1000).toFixed(1)}s
+                      </span>
+                      <button
+                        type="button"
+                        className="ps-ai-stop-btn"
+                        title="Stop AI generation"
+                        onClick={handleStopGeneration}
+                      >
+                        ■ Stop
+                      </button>
+                    </div>
+                    <div className="ps-ai-thinking-stage">
+                      {thinkingStage || "Working through prompt…"}
+                    </div>
+                    {thinkingTrace && (
+                      <div ref={thinkingScrollRef} className="ps-ai-thinking-trace">
+                        {thinkingTrace}
+                      </div>
+                    )}
+                  </div>
+                  {(previewText || hasPendingSuggestionBlock) && (
+                    <div className="ps-ai-msg ps-ai-msg--assistant ps-ai-msg--streaming">
+                      <div className="ps-ai-msg-role">{activeAgent.name} (live)</div>
+                      {previewText && (
+                        <div className="ps-ai-msg-text">
+                          {renderMessageWithLineLinks(previewText)}
+                          <span className="ps-ai-stream-cursor" aria-hidden="true" />
+                        </div>
+                      )}
+                      {hasPendingSuggestionBlock && (
+                        <div className="ps-ai-streaming-badge">
+                          ✨ Preparing granular suggestions…
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
 
           <form onSubmit={(e) => void handleSendMessage(e)} className="ps-ai-composer">
@@ -1807,14 +2166,30 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
                   </button>
                 )}
               </div>
-              <Button
-                type="submit"
-                variant="primary"
-                size="sm"
-                disabled={!input.trim() || sending}
-              >
-                {sending ? "Thinking…" : "Send"}
-              </Button>
+              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                {sending && (
+                  <Button
+                    type="button"
+                    variant="danger"
+                    size="sm"
+                    onClick={handleStopGeneration}
+                  >
+                    ■ Stop
+                  </Button>
+                )}
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  disabled={!input.trim() || sending}
+                >
+                  {sending
+                    ? streamingPhase === "streaming"
+                      ? "Streaming…"
+                      : "Thinking…"
+                    : "Send"}
+                </Button>
+              </div>
             </div>
           </form>
         </div>
@@ -1867,14 +2242,29 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
                     <span />
                     <span />
                   </span>
-                  <strong>{activeAgent.name} is thinking…</strong>
+                  <strong>
+                    {streamingPhase === "streaming"
+                      ? `${activeAgent.name} is streaming…`
+                      : `${activeAgent.name} is thinking…`}
+                  </strong>
                   <span className="ps-ai-thinking-timer">
                     {(thinkingElapsedMs / 1000).toFixed(1)}s
                   </span>
+                  <button
+                    type="button"
+                    className="ps-ai-stop-btn"
+                    title="Stop AI generation"
+                    onClick={handleStopGeneration}
+                  >
+                    ■ Stop
+                  </button>
                 </div>
                 <div className="ps-ai-thinking-stage">
                   {thinkingStage || "Generating line-by-line suggestions…"}
                 </div>
+                {thinkingTrace && (
+                  <div className="ps-ai-thinking-trace">{thinkingTrace}</div>
+                )}
               </div>
             )}
 
@@ -2067,8 +2457,8 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
           className="ps-ai-telemetry-speed"
           title={
             tokensPerSec != null
-              ? `Throughput: ${tokensPerSec} tokens/sec (${lastOutputTokens} output tokens)`
-              : "Throughput (tokens/sec) measured on generation"
+              ? `Decode speed: ${tokensPerSec} tokens/sec (${lastOutputTokens} output tokens)${lastTtftMs != null ? ` · TTFT: ${(lastTtftMs / 1000).toFixed(2)}s` : ""}`
+              : "Decode throughput (tokens/sec) measured from first output token"
           }
         >
           {isResizing

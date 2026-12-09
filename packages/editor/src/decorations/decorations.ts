@@ -130,16 +130,19 @@ const GRAMMAR_CLASS = "ps-grammar-deco";
 export function buildCheckDecorations(
   state: EditorState,
   blocks: BlockIssues[],
+  ignored?: Set<string>,
 ): DecorationSet {
   const decos: Decoration[] = [];
   for (const block of blocks) {
     const { docPositions } = collectBlock(block.node, block.blockStart);
     for (const error of block.spell) {
       const { from, to } = resolveSpan(docPositions, error.offset, error.length);
+      if (ignored?.has(`spelling:${from}:${to}`)) continue;
       decos.push(Decoration.inline(clampPos(state, from), clampPos(state, to), { class: SPELL_CLASS }));
     }
     for (const error of block.grammar) {
       const { from, to } = resolveSpan(docPositions, error.offset, error.length);
+      if (ignored?.has(`grammar:${from}:${to}`)) continue;
       decos.push(Decoration.inline(clampPos(state, from), clampPos(state, to), { class: GRAMMAR_CLASS }));
     }
   }

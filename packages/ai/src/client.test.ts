@@ -199,3 +199,47 @@ describe("provider resolution", () => {
     ).rejects.toBeInstanceOf(UnknownProviderError);
   });
 });
+
+describe("local model reasoning formats", () => {
+  it("parses delta.reasoning (Ollama/OpenRouter) and inline <think> tags separately from text", async () => {
+    globalThis.fetch = (() =>
+      sseResponse([
+        JSON.stringify({ choices: [{ delta: { reasoning: "step A; " } }] }),
+        JSON.stringify({ choices: [{ delta: { content: "<thi" } }] }),
+        JSON.stringify({ choices: [{ delta: { content: "nk>step B</think>Final" } }] }),
+        JSON.stringify({ choices: [{ delta: { content: " text" } }] }),
+      ])) as unknown as typeof fetch;
+
+    const result = await collectStream(config, [{ role: "user", content: "hi" }]);
+    expect(result.reasoning).toBe("step A; step B");
+    expect(result.text).toBe("Final text");
+  });
+
+  it("extracts llama.cpp timings.predicted_per_second and prompt/predicted ms when provided", async () => {
+    globalThis.fetch = (() =>
+      sseResponse([
+        JSON.stringify({ choices: [{ delta: { content: "Fast tokens" } }] }),
+        JSON.stringify({
+          choices: [{ delta: {} }],
+          usage: { prompt_tokens: 40, completion_tokens: 12, total_tokens: 52 },
+          timings: {
+            prompt_n: 40,
+            prompt_ms: 320,
+            predicted_n: 12,
+            predicted_ms: 150,
+            predicted_per_second: 80.0,
+          },
+        }),
+      ])) as unknown as typeof fetch;
+
+    const result = await collectStream(config, [{ role: "user", content: "hi" }]);
+    expect(result.usage).toEqual({
+      promptTokens: 40,
+      completionTokens: 12,
+      total: 52,
+      tokensPerSec: 80,
+      promptMs: 320,
+      completionMs: 150,
+    });
+  });
+});

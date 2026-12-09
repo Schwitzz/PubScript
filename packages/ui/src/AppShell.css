@@ -1501,10 +1501,89 @@ body {
 }
 .ps-ai-thinking-trace {
   font-size: 11.5px;
-  font-style: italic;
+  font-family: var(--ps-font-mono);
+  font-style: normal;
+  line-height: 1.45;
   color: var(--ps-text-muted);
-  border-left: 2px solid var(--ps-border);
+  border-left: 2px solid color-mix(in srgb, var(--ps-accent) 55%, var(--ps-border));
   padding-left: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ps-ai-stop-btn {
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--ps-danger, #e5484d) 55%, var(--ps-border));
+  background: color-mix(in srgb, var(--ps-danger, #e5484d) 12%, transparent);
+  color: var(--ps-danger, #e5484d);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ps-ai-stop-btn:hover {
+  background: color-mix(in srgb, var(--ps-danger, #e5484d) 22%, transparent);
+}
+.ps-ai-msg--streaming {
+  border-color: color-mix(in srgb, var(--ps-accent) 50%, var(--ps-border));
+}
+.ps-ai-stream-cursor {
+  display: inline-block;
+  width: 7px;
+  height: 13px;
+  margin-left: 3px;
+  vertical-align: text-bottom;
+  border-radius: 2px;
+  background: var(--ps-accent);
+  animation: ps-cursor-blink 0.9s steps(1) infinite;
+}
+@keyframes ps-cursor-blink {
+  0%, 50% { opacity: 1; }
+  51%, 100% { opacity: 0; }
+}
+.ps-ai-streaming-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ps-accent);
+  background: color-mix(in srgb, var(--ps-accent) 12%, transparent);
+}
+.ps-ai-thought-details {
+  margin-bottom: 8px;
+  border-radius: 7px;
+  border: 1px solid var(--ps-border);
+  background: color-mix(in srgb, var(--ps-accent) 6%, var(--ps-surface-2));
+  padding: 5px 8px;
+  font-size: 11.5px;
+}
+.ps-ai-thought-details summary {
+  cursor: pointer;
+  color: var(--ps-text-muted);
+  font-weight: 600;
+  user-select: none;
+}
+.ps-ai-thought-details summary:hover {
+  color: var(--ps-accent);
+}
+.ps-ai-thought-body {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ps-border);
+  font-family: var(--ps-font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ps-text-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 240px;
+  overflow-y: auto;
 }
 .ps-ai-thinking-dots {
   display: inline-flex;

@@ -61,8 +61,17 @@ export type { AISessionPersistence, SessionRow } from "./ai-session.js";
 // Provider adapters + factory
 export { getProvider } from "./providers/adapters.js";
 
-// Thinking-param mapping
-export { normalizeThinking, reasoningBudgetTokens } from "./thinking.js";
+// Thinking-param mapping + inline <think> stream splitter
+export {
+  normalizeThinking,
+  reasoningBudgetTokens,
+  ThinkTagParser,
+  splitThinkTags,
+} from "./thinking.js";
+export type { ThinkTagSegment } from "./thinking.js";
+
+// SSE helpers for host-proxied streaming endpoints
+export { readSSEEvents, parseSSEEvent } from "./http.js";
 
 // Local provider discovery
 export {

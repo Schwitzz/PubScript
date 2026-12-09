@@ -9,8 +9,8 @@
  */
 
 import { ProviderAuthError, UnknownProviderError } from "../errors.js";
-import { fetchWithRetry, readSSEEvents } from "../http.js";
-import { normalizeThinking } from "../thinking.js";
+import { fetchWithRetry, parseSSEEvent, readSSEEvents } from "../http.js";
+import { normalizeThinking, splitThinkTags, ThinkTagParser } from "../thinking.js";
 import type {
   CallOptions,
   CompletionUsage,
@@ -19,17 +19,39 @@ import type {
   ResolvedProvider,
 } from "./types.js";
 
-/** Normalize a raw provider usage object into our canonical shape. */
-function normalizeUsage(usage: Record<string, unknown>): CompletionUsage {
-  const promptTokens = (usage.prompt_tokens as number) ?? 0;
+/** Normalize a raw provider usage + optional local timings object into our canonical shape. */
+function normalizeUsage(
+  usage?: Record<string, unknown>,
+  timings?: Record<string, unknown>,
+): CompletionUsage {
+  const promptTokens =
+    (usage?.prompt_tokens as number) ??
+    (timings?.prompt_n as number) ??
+    0;
   const completionTokens =
-    (usage.completion_tokens as number) ??
-    (usage.completion_tokens_details as number) ??
+    (usage?.completion_tokens as number) ??
+    (usage?.completion_tokens_details as number) ??
+    (timings?.predicted_n as number) ??
     0;
   const total =
-    (usage.total_tokens as number) ??
+    (usage?.total_tokens as number) ??
     promptTokens + completionTokens;
-  return { promptTokens, completionTokens, total };
+  const predictedPerSec =
+    typeof timings?.predicted_per_second === "number" && timings.predicted_per_second > 0
+      ? Number(timings.predicted_per_second.toFixed(1))
+      : undefined;
+  const promptMs =
+    typeof timings?.prompt_ms === "number" ? timings.prompt_ms : undefined;
+  const completionMs =
+    typeof timings?.predicted_ms === "number" ? timings.predicted_ms : undefined;
+  return {
+    promptTokens,
+    completionTokens,
+    total,
+    ...(predictedPerSec !== undefined ? { tokensPerSec: predictedPerSec } : {}),
+    ...(promptMs !== undefined ? { promptMs } : {}),
+    ...(completionMs !== undefined ? { completionMs } : {}),
+  };
 }
 
 /** Build the auth + content-type headers for a provider. */
@@ -44,6 +66,11 @@ function buildHeaders(config: ResolvedProvider): Record<string, string> {
     }
     if (config.apiVersion) {
       headers["anthropic-api-version"] = config.apiVersion;
+    }
+  } else if (config.kind === "google") {
+    if (config.apiKey) {
+      headers["x-goog-api-key"] = config.apiKey;
+      headers["authorization"] = `Bearer ${config.apiKey}`;
     }
   } else if (config.apiKey) {
     headers["authorization"] = `Bearer ${config.apiKey}`;
@@ -83,6 +110,32 @@ async function post(
   });
 }
 
+function extractReasoningFromDelta(delta: Record<string, unknown>): string {
+  if (typeof delta.reasoning_content === "string" && delta.reasoning_content) {
+    return delta.reasoning_content;
+  }
+  if (typeof delta.reasoning === "string" && delta.reasoning) {
+    return delta.reasoning;
+  }
+  if (typeof delta.thought === "string" && delta.thought) {
+    return delta.thought;
+  }
+  if (Array.isArray(delta.reasoning_details)) {
+    return delta.reasoning_details
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object") {
+          const obj = item as Record<string, unknown>;
+          if (typeof obj.text === "string") return obj.text;
+          if (typeof obj.content === "string") return obj.content;
+        }
+        return "";
+      })
+      .join("");
+  }
+  return "";
+}
+
 // ---------------------------------------------------------------------------
 // OpenAI-compatible adapter
 // ---------------------------------------------------------------------------
@@ -90,7 +143,9 @@ async function post(
 function createOpenAICompatibleAdapter(
   config: ResolvedProvider,
 ): ProviderAdapter {
-  const path = "/chat/completions";
+  const path = config.baseUrl.replace(/\/+$/, "").endsWith("/chat/completions")
+    ? ""
+    : "/chat/completions";
 
   return {
     kind: "openai-compatible",
@@ -106,28 +161,62 @@ function createOpenAICompatibleAdapter(
       };
 
       const response = await post(config, path, body, opts);
+      const thinkParser = new ThinkTagParser();
+      let sawDone = false;
+
       for await (const event of readSSEEvents(response.body!)) {
         if (event === "[DONE]") {
-          yield { type: "done" };
+          for (const seg of thinkParser.flush()) {
+            if (seg.value) {
+              yield seg.kind === "reasoning"
+                ? { type: "reasoning", reasoning: seg.value }
+                : { type: "text", text: seg.value };
+            }
+          }
+          if (!sawDone) {
+            yield { type: "done" };
+          }
           return;
         }
-        const json = event ? JSON.parse(event) : null;
+        const json = parseSSEEvent<{
+          choices?: Array<{ delta?: Record<string, unknown> }>;
+          usage?: Record<string, unknown>;
+          timings?: Record<string, unknown>;
+        }>(event);
         if (!json) {
           continue;
         }
-        const choice = json.choices?.[0] as
-          | { delta?: { content?: string; reasoning_content?: string } }
-          | undefined;
-        const delta = choice?.delta ?? {};
-        if (delta.reasoning_content) {
-          yield { type: "reasoning", reasoning: delta.reasoning_content };
+        const choice = json.choices?.[0];
+        const delta = (choice?.delta ?? {}) as Record<string, unknown>;
+        const deltaReasoning = extractReasoningFromDelta(delta);
+        if (deltaReasoning) {
+          yield { type: "reasoning", reasoning: deltaReasoning };
         }
-        if (delta.content) {
-          yield { type: "text", text: delta.content };
+        if (typeof delta.content === "string" && delta.content) {
+          for (const seg of thinkParser.push(delta.content)) {
+            if (!seg.value) continue;
+            yield seg.kind === "reasoning"
+              ? { type: "reasoning", reasoning: seg.value }
+              : { type: "text", text: seg.value };
+          }
         }
-        if (json.usage) {
-          yield { type: "done", usage: normalizeUsage(json.usage) };
+        if (json.usage || json.timings) {
+          for (const seg of thinkParser.flush()) {
+            if (!seg.value) continue;
+            yield seg.kind === "reasoning"
+              ? { type: "reasoning", reasoning: seg.value }
+              : { type: "text", text: seg.value };
+          }
+          sawDone = true;
+          yield { type: "done", usage: normalizeUsage(json.usage, json.timings) };
         }
+      }
+
+      for (const seg of thinkParser.flush()) {
+        if (!seg.value) continue;
+        yield seg.kind === "reasoning"
+          ? { type: "reasoning", reasoning: seg.value }
+          : { type: "text", text: seg.value };
       }
     },
     async complete(messages: Message[], opts: CallOptions) {
@@ -143,12 +232,18 @@ function createOpenAICompatibleAdapter(
 
       const response = await post(config, path, body, opts);
       const json = (await response.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
+        choices?: Array<{ message?: Record<string, unknown> }>;
         usage?: Record<string, unknown>;
       };
-      const text = json.choices?.[0]?.message?.content ?? "";
+      const message = json.choices?.[0]?.message ?? {};
+      const rawContent = typeof message.content === "string" ? message.content : "";
+      const explicitReasoning = extractReasoningFromDelta(message);
+      const split = splitThinkTags(rawContent);
+      const reasoning = [explicitReasoning, split.reasoning].filter(Boolean).join("");
+      const text = split.text;
       return {
         text,
+        ...(reasoning ? { reasoning } : {}),
         usage: json.usage ? normalizeUsage(json.usage) : { promptTokens: 0, completionTokens: 0, total: 0 },
       };
     },
@@ -160,7 +255,9 @@ function createOpenAICompatibleAdapter(
 // ---------------------------------------------------------------------------
 
 function createAnthropicAdapter(config: ResolvedProvider): ProviderAdapter {
-  const path = "/v1/messages";
+  const path = config.baseUrl.replace(/\/+$/, "").endsWith("/v1")
+    ? "/messages"
+    : "/v1/messages";
 
   return {
     kind: "anthropic",
@@ -277,6 +374,7 @@ interface GeminiResponse {
     content?: {
       parts?: Array<{
         text?: string;
+        thought?: boolean;
         thinking?: { reasoning_text?: string };
       }>;
     };
@@ -289,7 +387,13 @@ interface GeminiResponse {
 }
 
 function createGoogleAdapter(config: ResolvedProvider): ProviderAdapter {
-  const path = "/v1beta/models/chat:streamGenerateContent";
+  const trimmedBase = config.baseUrl.replace(/\/+$/, "");
+  const streamPath = trimmedBase.endsWith("/v1beta")
+    ? `/models/${encodeURIComponent(config.model)}:streamGenerateContent?alt=sse`
+    : "/v1beta/models/chat:streamGenerateContent";
+  const completePath = trimmedBase.endsWith("/v1beta")
+    ? `/models/${encodeURIComponent(config.model)}:generateContent`
+    : "/v1beta/models/chat:streamGenerateContent";
 
   return {
     kind: "google",
@@ -307,13 +411,13 @@ function createGoogleAdapter(config: ResolvedProvider): ProviderAdapter {
         ...opts.extraBody,
       };
 
-      const response = await post(config, path, body, opts);
+      const response = await post(config, streamPath, body, opts);
       for await (const event of readSSEEvents(response.body!)) {
         if (event === "[DONE]") {
           yield { type: "done" };
           return;
         }
-        const json = event ? JSON.parse(event) : null;
+        const json = parseSSEEvent<GeminiResponse>(event);
         if (!json) {
           continue;
         }
@@ -321,7 +425,9 @@ function createGoogleAdapter(config: ResolvedProvider): ProviderAdapter {
         for (const candidate of candidates) {
           const parts = candidate.content?.parts ?? [];
           for (const part of parts) {
-            if (part.text) {
+            if (part.thought && part.text) {
+              yield { type: "reasoning", reasoning: part.text };
+            } else if (part.text) {
               yield { type: "text", text: part.text };
             }
             if (part.thinking?.reasoning_text) {
@@ -330,11 +436,7 @@ function createGoogleAdapter(config: ResolvedProvider): ProviderAdapter {
           }
         }
         if (json.usageMetadata) {
-          const meta = json.usageMetadata as {
-            promptTokenCount?: number;
-            candidatesTokenCount?: number;
-            totalTokenCount?: number;
-          };
+          const meta = json.usageMetadata;
           yield {
             type: "done",
             usage: {
@@ -360,17 +462,16 @@ function createGoogleAdapter(config: ResolvedProvider): ProviderAdapter {
         ...opts.extraBody,
       };
 
-      const response = await post(config, path, body, opts);
+      const response = await post(config, completePath, body, opts);
       const json = (await response.json()) as GeminiResponse;
-      const text = (json.candidates ?? [])
-        .flatMap((c) => c.content?.parts ?? [])
-        .filter((p) => p.text)
+      const parts = (json.candidates ?? []).flatMap((c) => c.content?.parts ?? []);
+      const text = parts
+        .filter((p) => p.text && !p.thought)
         .map((p) => p.text)
         .join("");
-      const reasoning = (json.candidates ?? [])
-        .flatMap((c) => c.content?.parts ?? [])
-        .filter((p) => p.thinking?.reasoning_text)
-        .map((p) => p.thinking?.reasoning_text)
+      const reasoning = parts
+        .map((p) => (p.thought && p.text ? p.text : p.thinking?.reasoning_text ?? ""))
+        .filter(Boolean)
         .join("");
       const meta = json.usageMetadata ?? {};
       const usage = {

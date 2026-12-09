@@ -251,16 +251,27 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
   }, [editor]);
 
   const check = useCheckService({ editor });
+  const prevSyncedChapterRef = useRef<{ chapterId: string | null; docExternalRev: number }>({
+    chapterId: chapter?.id ?? null,
+    docExternalRev,
+  });
 
-  // Sync content when the active chapter changes or when an AI suggestion edit is applied.
+  // Sync content when the active chapter changes or when an AI suggestion edit is applied,
+  // and immediately refresh spell/grammar checks against the newly active chapter.
   useEffect(() => {
     if (!editor || !chapter) return;
+    const prev = prevSyncedChapterRef.current;
+    const chapterChanged = prev.chapterId !== chapter.id;
+    const revChanged = prev.docExternalRev !== docExternalRev;
+    if (!chapterChanged && !revChanged) return;
+    prevSyncedChapterRef.current = { chapterId: chapter.id, docExternalRev };
     try {
       editor.commands.setContent(chapter.doc, { emitUpdate: false });
     } catch {
       /* ignore invalid intermediate content */
     }
-  }, [editor, chapter?.id, docExternalRev]);
+    check.refresh({ resetIgnored: chapterChanged });
+  }, [editor, chapter?.id, docExternalRev, check.refresh]);
 
   // Highlight the target text span (via CSS Custom Highlight API) and resolve the
   // exact 1-based non-empty DOM child block in .ProseMirror so blank lines never

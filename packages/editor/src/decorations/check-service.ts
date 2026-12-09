@@ -13,7 +13,7 @@
  */
 import type { Editor as TipTapEditor } from "@tiptap/core";
 import { DecorationSet } from "@tiptap/pm/view";
-import type { EditorState } from "@tiptap/pm/state";
+import { Plugin, PluginKey, type EditorState } from "@tiptap/pm/state";
 import {
   buildCheckDecorations,
   toCheckedIssues,
@@ -24,6 +24,8 @@ import {
 import type { SpellEngine, SpellError } from "../spell/spell.js";
 import type { GrammarEngine, GrammarError } from "../grammar/grammar.js";
 import { HunspellSpellEngine } from "../spell/hunspell-engine.js";
+
+const CHECK_PLUGIN_KEY = new PluginKey<DecorationSet>("pubscript-check-decorations");
 
 export interface CheckServiceOptions {
   spellEngine: SpellEngine;
@@ -80,14 +82,26 @@ export class CheckService {
 
   private editor: TipTapEditor | null = null;
   private decorations: DecorationSet = DecorationSet.empty;
+  private lastBlocks: BlockIssues[] = [];
   private issues: CheckedIssue[] = [];
   private ignored = new Set<string>();
   private debounceTimer?: ReturnType<typeof setTimeout>;
+  private checkSeq = 0;
+
+  private handleEditorUpdate = (): void => {
+    this.scheduleCheck();
+  };
+
+  private handleEditorMount = (): void => {
+    if (!this.editor) return;
+    this.registerDecorationPlugin(this.editor);
+    this.syncDecorationsToView();
+  };
 
   constructor(options: CheckServiceOptions) {
     this.spellEngine = options.spellEngine;
     this.grammarEngine = options.grammarEngine ?? null;
-    this.language = options.language ?? "en-US";
+    this.language = (options.language ?? "en-US").replace("_", "-");
     this.spellEnabled = options.spellEnabled ?? true;
     this.grammarEnabled = options.grammarEnabled ?? false;
     this.debounceMs = options.debounceMs ?? 400;
@@ -96,8 +110,71 @@ export class CheckService {
 
   /** Bind the service to an editor instance and run the first check. */
   attach(editor: TipTapEditor): void {
+    this.detach();
     this.editor = editor;
-    this.check();
+    if (typeof editor.on === "function") {
+      editor.on("update", this.handleEditorUpdate);
+      editor.on("mount", this.handleEditorMount);
+    }
+    this.registerDecorationPlugin(editor);
+    void this.check();
+  }
+
+  private registerDecorationPlugin(editor: TipTapEditor): void {
+    try {
+      if (editor.isDestroyed || typeof editor.registerPlugin !== "function") return;
+      if (typeof editor.unregisterPlugin === "function") {
+        editor.unregisterPlugin(CHECK_PLUGIN_KEY);
+      }
+      const plugin = new Plugin<DecorationSet>({
+        key: CHECK_PLUGIN_KEY,
+        state: {
+          init: () => this.decorations,
+          apply: (tr, prevSet) => {
+            const meta = tr.getMeta(CHECK_PLUGIN_KEY) as DecorationSet | undefined;
+            if (meta !== undefined) return meta;
+            return tr.docChanged ? prevSet.map(tr.mapping, tr.doc) : prevSet;
+          },
+        },
+        props: {
+          decorations: (state) => CHECK_PLUGIN_KEY.getState(state),
+        },
+      });
+      editor.registerPlugin(plugin);
+    } catch {
+      /* ignore when mounted headlessly without a live EditorView */
+    }
+  }
+
+  private syncDecorationsToView(): void {
+    const ed = this.editor;
+    if (!ed || ed.isDestroyed) return;
+    try {
+      if (ed.view && typeof ed.view.dispatch === "function") {
+        ed.view.dispatch(
+          ed.state.tr.setMeta(CHECK_PLUGIN_KEY, this.decorations).setMeta("addToHistory", false),
+        );
+      }
+    } catch {
+      /* ignore if view is unmounted */
+    }
+  }
+
+  private detach(): void {
+    const ed = this.editor;
+    if (!ed) return;
+    if (typeof ed.off === "function") {
+      ed.off("update", this.handleEditorUpdate);
+      ed.off("mount", this.handleEditorMount);
+    }
+    try {
+      if (!ed.isDestroyed && typeof ed.unregisterPlugin === "function") {
+        ed.unregisterPlugin(CHECK_PLUGIN_KEY);
+      }
+    } catch {
+      /* ignore */
+    }
+    this.editor = null;
   }
 
   getDecorations(): DecorationSet {
@@ -109,9 +186,7 @@ export class CheckService {
   }
 
   getCounts(): CheckCounts {
-    const spelling = this.issues.filter((i) => i.kind === "spelling").length;
-    const grammar = this.issues.filter((i) => i.kind === "grammar").length;
-    return { spelling, grammar, total: spelling + grammar };
+    return this.computeCounts(this.getIssues());
   }
 
   isSpellEnabled(): boolean {
@@ -124,30 +199,69 @@ export class CheckService {
 
   setSpellEnabled(enabled: boolean): void {
     this.spellEnabled = enabled;
-    this.check();
+    void this.check();
   }
 
   setGrammarEnabled(enabled: boolean): void {
     this.grammarEnabled = enabled;
-    this.check();
+    void this.check();
+  }
+
+  /** Clear cached issues & decorations immediately (used on chapter switches). */
+  clear(resetIgnored = false): void {
+    this.checkSeq += 1;
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      delete this.debounceTimer;
+    }
+    if (resetIgnored) {
+      this.ignored.clear();
+    }
+    this.lastBlocks = [];
+    this.issues = [];
+    this.decorations = DecorationSet.empty;
+    this.syncDecorationsToView();
+    this.emit({ issues: [], counts: this.countsSilent(), checking: false });
+  }
+
+  /** Clear previous chapter state and immediately re-run checks against current editor doc. */
+  async resetAndCheck(resetIgnored = true): Promise<CheckResult> {
+    this.clear(resetIgnored);
+    return this.check();
   }
 
   /** Schedule a debounced re-check against the current document state. */
   scheduleCheck(): void {
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
-    this.debounceTimer = setTimeout(() => this.check(), this.debounceMs);
+    this.debounceTimer = setTimeout(() => {
+      void this.check();
+    }, this.debounceMs);
   }
 
   /** Run a full check now (ignores the debounce). */
   async check(): Promise<CheckResult> {
-    if (!this.editor) return { issues: [], counts: this.countsSilent(), checking: false };
-    const result = await this.runChecks(this.editor.state);
-    if (!this.editor) return { issues: [], counts: this.countsSilent(), checking: false };
+    const seq = ++this.checkSeq;
+    if (!this.editor) {
+      return { issues: [], counts: this.countsSilent(), checking: false };
+    }
+    const targetState = this.editor.state;
+    const result = await this.runChecks(targetState);
+    if (
+      seq !== this.checkSeq ||
+      !this.editor ||
+      this.editor.state.doc !== targetState.doc
+    ) {
+      const currentVisible = this.getIssues();
+      return { issues: currentVisible, counts: this.computeCounts(currentVisible), checking: false };
+    }
+    this.lastBlocks = result.blocks;
     this.issues = result.issues;
-    this.decorations = buildCheckDecorations(this.editor.state, result.blocks);
+    const visibleIssues = this.getIssues();
+    this.decorations = buildCheckDecorations(targetState, result.blocks, this.ignored);
+    this.syncDecorationsToView();
     const checkResult: CheckResult = {
-      issues: result.issues,
-      counts: this.computeCounts(result.issues),
+      issues: visibleIssues,
+      counts: this.computeCounts(visibleIssues),
       checking: false,
     };
     this.emit(checkResult);
@@ -178,16 +292,27 @@ export class CheckService {
     });
 
     const spellErrors = this.spellEnabled
-      ? await mapWithConcurrency(blocks, 4, (block) => this.spellEngine.check(block.text))
+      ? await mapWithConcurrency(blocks, 4, async (block) => {
+          try {
+            return await this.spellEngine.check(block.text);
+          } catch {
+            return [] as SpellError[];
+          }
+        })
       : blocks.map(() => [] as SpellError[]);
     blocks.forEach((block, i) => {
       block.spell = spellErrors[i] ?? [];
     });
 
     const grammarErrors = this.grammarEnabled && this.grammarEngine
-      ? await mapWithConcurrency(blocks, 3, (block) =>
-          block.text.trim() ? this.grammarEngine!.check(block.text, this.language) : Promise.resolve([]),
-        )
+      ? await mapWithConcurrency(blocks, 3, async (block) => {
+          if (!block.text.trim()) return [] as GrammarError[];
+          try {
+            return await this.grammarEngine!.check(block.text, this.language);
+          } catch {
+            return [] as GrammarError[];
+          }
+        })
       : blocks.map(() => [] as GrammarError[]);
     blocks.forEach((block, i) => {
       block.grammar = grammarErrors[i] ?? [];
@@ -200,8 +325,11 @@ export class CheckService {
   /** Replace a flagged span with a suggestion and re-check. */
   applySuggestion(issue: CheckedIssue, replacement: string): void {
     if (!this.editor || issue.from === issue.to) return;
+    const maxPos = Math.max(1, this.editor.state.doc.content.size);
+    const from = Math.max(1, Math.min(issue.from, maxPos));
+    const to = Math.max(from, Math.min(issue.to, maxPos));
     const textNode = this.editor.schema.text(replacement);
-    const tr = this.editor.state.tr.replaceWith(issue.from, issue.to, textNode);
+    const tr = this.editor.state.tr.replaceWith(from, to, textNode);
     this.editor.view.dispatch(tr);
     this.scheduleCheck();
   }
@@ -212,21 +340,37 @@ export class CheckService {
       (this.spellEngine as HunspellSpellEngine).addWord(issue.text);
     }
     this.ignored.add(issue.id);
-    this.scheduleCheck();
+    const visible = this.getIssues().filter(
+      (i) => !(i.kind === "spelling" && i.text === issue.text),
+    );
+    this.issues = this.issues.filter(
+      (i) => !(i.kind === "spelling" && i.text === issue.text),
+    );
+    this.emit({ issues: visible, counts: this.computeCounts(visible), checking: false });
+    void this.check();
   }
 
-  /** Locally suppress a grammar issue without editing the document. */
+  /** Locally suppress an issue without editing the document. */
   ignoreIssue(issue: CheckedIssue): void {
     this.ignored.add(issue.id);
-    this.onUpdate?.({ issues: this.getIssues(), counts: this.countsSilent(), checking: false });
+    const visible = this.getIssues();
+    if (this.editor && this.lastBlocks.length > 0) {
+      this.decorations = buildCheckDecorations(this.editor.state, this.lastBlocks, this.ignored);
+      this.syncDecorationsToView();
+    }
+    this.emit({ issues: visible, counts: this.computeCounts(visible), checking: false });
   }
 
   dispose(): void {
-    if (this.debounceTimer) clearTimeout(this.debounceTimer);
+    this.checkSeq += 1;
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      delete this.debounceTimer;
+    }
+    this.detach();
     if (this.spellEngine instanceof HunspellSpellEngine) {
       this.spellEngine.dispose();
     }
-    this.editor = null;
   }
 }
 

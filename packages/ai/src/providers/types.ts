@@ -80,6 +80,12 @@ export interface CompletionUsage {
   promptTokens: number;
   completionTokens: number;
   total: number;
+  /** Exact provider-reported generation throughput (e.g. llama.cpp timings). */
+  tokensPerSec?: number | undefined;
+  /** Prompt evaluation duration in ms when reported by local server. */
+  promptMs?: number | undefined;
+  /** Completion generation duration in ms when reported by local server. */
+  completionMs?: number | undefined;
 }
 
 /** The kind of event emitted on a completion stream. */

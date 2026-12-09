@@ -126,7 +126,7 @@ export class AgentController {
     cb: AgentCallbacks = {},
   ): AsyncIterableIterator<StreamChunk> {
     this.enforceBudget(messages, opts);
-    const thinking = normalizeThinking(this.config.kind, opts.thinking);
+    const thinking = normalizeThinking(this.config.kind, opts.thinking ?? this.config.thinking);
     const maxRetries = opts.maxRetries ?? this.maxRetries;
     const baseBackoff = opts.retryBackoffMs ?? this.retryBackoffMs;
 
@@ -134,6 +134,7 @@ export class AgentController {
       try {
         this.attempts = attempt + 1;
         cb.onStatus?.("streaming");
+        let currentPhase: AgentStatus = "streaming";
         const adapter = getProvider(this.config);
         // Fire callbacks as events arrive, but buffer the chunks and yield
         // them afterwards so callbacks always precede the yielded stream.
@@ -144,11 +145,19 @@ export class AgentController {
         })) {
           if (chunk.type === "text") {
             if (chunk.text !== undefined) {
+              if (currentPhase !== "streaming") {
+                currentPhase = "streaming";
+                cb.onStatus?.("streaming");
+              }
               cb.onText?.(chunk.text);
               buffered.push(chunk);
             }
           } else if (chunk.type === "reasoning") {
             if (chunk.reasoning !== undefined) {
+              if (currentPhase !== "thinking") {
+                currentPhase = "thinking";
+                cb.onStatus?.("thinking");
+              }
               cb.onReasoning?.(chunk.reasoning);
               buffered.push(chunk);
             }

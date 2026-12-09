@@ -147,6 +147,9 @@ export async function fetchWithRetry(
       if (error instanceof Error && error.name === "AbortError") {
         throw error;
       }
+      if (error instanceof TypeError && typeof window !== "undefined") {
+        throw error;
+      }
       lastError = error;
       if (attempt >= retries) {
         throw error;

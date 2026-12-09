@@ -388,6 +388,7 @@ export interface AppSettings {
   enableGrammarCheck: boolean;
   spellcheckLanguage: string;
   grammarProvider: GrammarProvider;
+  grammarServerUrl: string;
   grammarApiKey: string;
   // AI Providers & Agents
   aiProviders: AIProviderSetting[];
@@ -435,6 +436,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   enableGrammarCheck: false,
   spellcheckLanguage: "en_US",
   grammarProvider: "local",
+  grammarServerUrl: "",
   grammarApiKey: "",
   // AI Providers & Agents
   aiProviders: DEFAULT_AI_PROVIDERS,

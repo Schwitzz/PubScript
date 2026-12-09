@@ -182,3 +182,78 @@ describe("admin endpoints", () => {
     }
   });
 });
+
+describe("AI host streaming proxy", () => {
+  it("streams reasoning and text events via /api/ai/chat/stream and discovers models via /api/ai/models", async () => {
+    const app = await buildApp();
+    const originalFetch = globalThis.fetch;
+    try {
+      const bootRes = await app.inject({ method: "POST", url: "/api/auth/bootstrap-admin" });
+      const { token } = bootRes.json() as { token: string };
+      const headers = { authorization: `Bearer ${token}` };
+
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith("/models")) {
+          return new Response(
+            JSON.stringify({ data: [{ id: "deepseek-r1:8b" }, { id: "qwen3:8b" }] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        const encoder = new TextEncoder();
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: "Thinking first..." } }] })}\n\n`,
+              ),
+            );
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ choices: [{ delta: { content: "<think>More thought</think>Edited prose." } }] })}\n\n`,
+              ),
+            );
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            controller.close();
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      }) as typeof fetch;
+
+      const modelsRes = await app.inject({
+        method: "POST",
+        url: "/api/ai/models",
+        headers,
+        payload: { baseUrl: "http://localhost:11434/v1" },
+      });
+      expect(modelsRes.statusCode).toBe(200);
+      expect(modelsRes.json().models).toEqual(["deepseek-r1:8b", "qwen3:8b"]);
+
+      const streamRes = await app.inject({
+        method: "POST",
+        url: "/api/ai/chat/stream",
+        headers,
+        payload: {
+          kind: "openai-compatible",
+          baseUrl: "http://localhost:11434/v1",
+          model: "deepseek-r1:8b",
+          messages: [{ role: "user", content: "Review line 1" }],
+          thinking: { enabled: true, effort: "medium" },
+        },
+      });
+      expect(streamRes.statusCode).toBe(200);
+      expect(streamRes.headers["content-type"]).toContain("text/event-stream");
+      expect(streamRes.body).toContain('"type":"status","status":"thinking"');
+      expect(streamRes.body).toContain('"type":"reasoning","reasoning":"Thinking first..."');
+      expect(streamRes.body).toContain('"type":"reasoning","reasoning":"More thought"');
+      expect(streamRes.body).toContain('"type":"text","text":"Edited prose."');
+      expect(streamRes.body).toContain("data: [DONE]");
+    } finally {
+      globalThis.fetch = originalFetch;
+      await app.close();
+    }
+  });
+});

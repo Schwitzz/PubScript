@@ -262,6 +262,10 @@ export interface AIMessage {
   createdAt: string;
   role: AIMessageRole;
   content: string;
+  /** Optional model thinking/reasoning trace captured during generation. */
+  reasoning?: string | undefined;
+  /** Optional elapsed generation/thinking duration in milliseconds. */
+  thinkingMs?: number | undefined;
 }
 
 /** Kind of an AI-generated note. */

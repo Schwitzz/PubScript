@@ -10,11 +10,11 @@ import type { Editor } from "@pubscript/editor";
 import type { CheckedIssue } from "@pubscript/editor";
 import { CheckService } from "@pubscript/editor";
 import { HunspellSpellEngine } from "@pubscript/editor";
-import { LanguageToolEngine } from "@pubscript/editor";
+import { LanguageToolEngine, LocalGrammarEngine } from "@pubscript/editor";
 import { useSettings } from "../store/settings.js";
 
 interface UseCheckServiceOptions {
-  editor: Editor;
+  editor: Editor | null;
 }
 
 interface UseCheckServiceResult {
@@ -24,6 +24,7 @@ interface UseCheckServiceResult {
   activeIndex: number | null;
   open: boolean;
   setOpen: (open: boolean) => void;
+  refresh: (opts?: { resetIgnored?: boolean }) => void;
   onNavigate: (issue: CheckedIssue) => void;
   onApply: (issue: CheckedIssue, replacement: string) => void;
   onDismiss: (issue: CheckedIssue) => void;
@@ -59,6 +60,7 @@ export function useCheckService({ editor }: UseCheckServiceOptions): UseCheckSer
     enableGrammarCheck,
     spellcheckLanguage,
     grammarProvider,
+    grammarServerUrl,
     grammarApiKey,
   } = useSettings();
 
@@ -68,23 +70,33 @@ export function useCheckService({ editor }: UseCheckServiceOptions): UseCheckSer
   const [counts, setCounts] = useState<UseCheckServiceResult["counts"]>(null);
   const [open, setOpen] = useState(false);
   const [dictionary, setDictionary] = useState<string[]>(loadDictionary);
+  const dictionaryRef = useRef<string[]>(dictionary);
+  dictionaryRef.current = dictionary;
 
-  // (Re)create the engines whenever settings change.
+  // (Re)create the engines whenever settings or editor instance change.
   useEffect(() => {
-    // Dispose any previous service.
     serviceRef.current?.dispose();
+    serviceRef.current = null;
+    if (!editor) return undefined;
 
-    // Build the spell engine from the bundled English dictionary.
+    // Build the spell engine from the bundled English dictionary + saved user words.
     const spellEngine = new HunspellSpellEngine();
+    for (const word of dictionaryRef.current) {
+      spellEngine.addWord(word);
+    }
 
     // Build the grammar engine based on the provider.
     let grammarEngine;
-    if (enableGrammarCheck && grammarProvider === "languagetool") {
-      grammarEngine = new LanguageToolEngine({
-        baseUrl: "https://api.languagetool.org",
-        ...(grammarApiKey ? { apiKey: grammarApiKey } : {}),
-        timeout: 10000,
-      });
+    if (enableGrammarCheck) {
+      if (grammarProvider === "languagetool") {
+        grammarEngine = new LanguageToolEngine({
+          baseUrl: grammarServerUrl.trim() || "https://api.languagetool.org",
+          ...(grammarApiKey ? { apiKey: grammarApiKey } : {}),
+          timeout: 10000,
+        });
+      } else {
+        grammarEngine = new LocalGrammarEngine();
+      }
     }
 
     // Create the service.
@@ -97,6 +109,9 @@ export function useCheckService({ editor }: UseCheckServiceOptions): UseCheckSer
       debounceMs: 400,
       onUpdate: (result: { issues: CheckedIssue[]; counts: { spelling: number; grammar: number; total: number } }) => {
         setIssues(result.issues);
+        setActiveIndex((prev) =>
+          prev !== null && prev < result.issues.length ? prev : null,
+        );
         setCounts({
           all: result.counts.total,
           spelling: result.counts.spelling,
@@ -113,12 +128,32 @@ export function useCheckService({ editor }: UseCheckServiceOptions): UseCheckSer
       service.dispose();
       serviceRef.current = null;
     };
-  }, [editor, enableSpellcheck, enableGrammarCheck, spellcheckLanguage, grammarProvider, grammarApiKey]);
+  }, [
+    editor,
+    enableSpellcheck,
+    enableGrammarCheck,
+    spellcheckLanguage,
+    grammarProvider,
+    grammarServerUrl,
+    grammarApiKey,
+  ]);
 
   // Persist the personal dictionary.
   useEffect(() => {
     saveDictionary(dictionary);
   }, [dictionary]);
+
+  const refresh = useCallback((opts?: { resetIgnored?: boolean }) => {
+    if (opts?.resetIgnored) {
+      setActiveIndex(null);
+    }
+    if (serviceRef.current) {
+      void serviceRef.current.resetAndCheck(opts?.resetIgnored ?? false);
+    } else {
+      setIssues([]);
+      setCounts({ all: 0, spelling: 0, grammar: 0 });
+    }
+  }, []);
 
   const onApply = useCallback(
     (issue: CheckedIssue, replacement: string) => {
@@ -149,17 +184,29 @@ export function useCheckService({ editor }: UseCheckServiceOptions): UseCheckSer
 
   const onNavigate = useCallback(
     (issue: CheckedIssue) => {
-      if (!serviceRef.current) return;
+      if (!serviceRef.current || !editor) return;
       const idx = issues.indexOf(issue);
       setActiveIndex(idx >= 0 ? idx : null);
-      // Jump the editor view to the issue's position.
-      editor.commands.setTextSelection({ from: issue.from, to: issue.to });
-      const view = editor.view;
-      view.focus();
-      // Scroll the editor's scrollable content into view.
-      const dom = view.dom.querySelector(".ProseMirror") as HTMLElement | null;
-      if (dom) {
-        dom.scrollIntoView({ behavior: "smooth", block: "center" });
+      const maxPos = Math.max(1, editor.state.doc.content.size);
+      const from = Math.max(1, Math.min(issue.from, maxPos));
+      const to = Math.max(from, Math.min(issue.to, maxPos));
+      try {
+        editor.commands.setTextSelection({ from, to });
+        const view = editor.view;
+        view.focus();
+        const domAt = view.domAtPos(from);
+        const targetNode = domAt.node;
+        const el =
+          targetNode.nodeType === 3
+            ? targetNode.parentElement
+            : (targetNode as HTMLElement | null);
+        if (el && typeof el.scrollIntoView === "function") {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+        } else {
+          editor.commands.scrollIntoView();
+        }
+      } catch {
+        /* ignore if editor view is detached */
       }
     },
     [editor, issues],
@@ -172,6 +219,7 @@ export function useCheckService({ editor }: UseCheckServiceOptions): UseCheckSer
     activeIndex,
     open,
     setOpen,
+    refresh,
     onNavigate,
     onApply,
     onDismiss,

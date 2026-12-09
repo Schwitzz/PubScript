@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { normalizeThinking, reasoningBudgetTokens } from "./index.js";
+import { normalizeThinking, reasoningBudgetTokens, splitThinkTags, ThinkTagParser } from "./index.js";
 import type { ThinkingConfig } from "./index.js";
 
 describe("normalizeThinking", () => {
@@ -93,5 +93,37 @@ describe("reasoningBudgetTokens", () => {
 
   it("defaults to 2048 when unset", () => {
     expect(reasoningBudgetTokens({ enabled: true })).toBe(2048);
+  });
+});
+
+describe("ThinkTagParser & splitThinkTags", () => {
+  it("splits <think> blocks across arbitrary chunk boundaries", () => {
+    const parser = new ThinkTagParser();
+    const chunks = [
+      "<thi",
+      "nk>Inspecting ",
+      "prose...</thi",
+      "nk>Here is ",
+      "the edit.",
+    ];
+    let reasoning = "";
+    let text = "";
+    for (const c of chunks) {
+      for (const seg of parser.push(c)) {
+        if (seg.kind === "reasoning") reasoning += seg.value;
+        else text += seg.value;
+      }
+    }
+    for (const seg of parser.flush()) {
+      if (seg.kind === "reasoning") reasoning += seg.value;
+      else text += seg.value;
+    }
+    expect(reasoning).toBe("Inspecting prose...");
+    expect(text).toBe("Here is the edit.");
+  });
+
+  it("supports <thought> tags via splitThinkTags", () => {
+    const res = splitThinkTags("<thought>Step 1</thought>Final prose");
+    expect(res).toEqual({ reasoning: "Step 1", text: "Final prose" });
   });
 });

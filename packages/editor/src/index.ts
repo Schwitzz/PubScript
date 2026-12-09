@@ -60,6 +60,7 @@ export { HunspellSpellEngine } from "./spell/hunspell-engine.js";
 export type { SpellEngine, SpellError } from "./spell/spell.js";
 
 export { LanguageToolEngine } from "./grammar/languagetool.js";
+export { LocalGrammarEngine } from "./grammar/local-grammar.js";
 export type { GrammarEngine, GrammarError } from "./grammar/grammar.js";
 
 export { MentionAutocomplete, mentionPickerState, findMentionTrigger } from "./mention.js";

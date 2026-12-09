@@ -30,6 +30,7 @@ import {
 import { registerRoutes } from "./routes.js";
 import { registerWs } from "./ws.js";
 import { registerAdminRoutes } from "./admin.js";
+import { registerAIProxyRoutes } from "./ai-proxy.js";
 
 /** A Fastify error carrying a status code and a serializable payload. */
 export interface HttpError extends Error {
@@ -387,108 +388,11 @@ export async function buildApp() {
     };
   });
 
-  // Host-side AI proxy so remote/mobile browsers and local sessions can talk to
-  // Ollama / llama.cpp / LM Studio / OpenAI-compatible / Anthropic / Google
-  // endpoints running on or reachable from the Host Machine without CORS or
+  // Host-side AI proxy (streaming SSE + non-streaming fallback + model discovery)
+  // so remote/mobile browsers and local sessions can talk to Ollama / llama.cpp /
+  // LM Studio / OpenAI-compatible / Anthropic / Google endpoints without CORS or
   // remote-localhost errors.
-  app.post("/api/ai/chat", async (req, reply) => {
-    requireAuth(req);
-    const body = (req.body ?? {}) as {
-      kind?: string;
-      baseUrl?: string;
-      apiKey?: string;
-      model?: string;
-      messages?: Array<{ role: string; content: string }>;
-      temperature?: number;
-      maxTokens?: number;
-    };
-    const baseUrl = (body.baseUrl ?? "http://localhost:11434/v1").replace(/\/+$/, "");
-    const model = body.model || "llama3.2";
-    const messages = body.messages ?? [];
-    const temperature = body.temperature ?? 0.7;
-    const maxTokens = body.maxTokens ?? 2048;
-
-    try {
-      if (body.kind === "anthropic") {
-        const systemMsg = messages
-          .filter((m) => m.role === "system")
-          .map((m) => m.content)
-          .join("\n\n");
-        const chatMsgs = messages
-          .filter((m) => m.role !== "system")
-          .map((m) => ({
-            role: m.role === "assistant" ? "assistant" : "user",
-            content: m.content,
-          }));
-        const res = await fetch(`${baseUrl}/messages`, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            ...(body.apiKey ? { "x-api-key": body.apiKey } : {}),
-            "anthropic-version": "2023-06-01",
-          },
-          body: JSON.stringify({
-            model,
-            max_tokens: maxTokens,
-            temperature,
-            ...(systemMsg ? { system: systemMsg } : {}),
-            messages: chatMsgs,
-          }),
-        });
-        if (!res.ok) {
-          const errText = await res.text().catch(() => "");
-          return reply.code(res.status).send({ error: `Provider HTTP ${res.status}: ${errText}` });
-        }
-        const json = (await res.json()) as {
-          content?: Array<{ type?: string; text?: string; thinking?: string }>;
-        };
-        const text = (json.content ?? [])
-          .filter((c) => c.type === "text" || (!c.type && c.text))
-          .map((c) => c.text ?? "")
-          .join("");
-        const reasoning = (json.content ?? [])
-          .filter((c) => c.type === "thinking")
-          .map((c) => c.thinking ?? "")
-          .join("");
-        return { ok: true, text, ...(reasoning ? { reasoning } : {}) };
-      }
-
-      const headers: Record<string, string> = {
-        "content-type": "application/json",
-      };
-      if (body.apiKey) {
-        headers.authorization = `Bearer ${body.apiKey}`;
-      }
-      const res = await fetch(`${baseUrl}/chat/completions`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          model,
-          messages,
-          stream: false,
-          temperature,
-          max_tokens: maxTokens,
-        }),
-      });
-      if (!res.ok) {
-        const errText = await res.text().catch(() => "");
-        return reply.code(res.status).send({ error: `Provider HTTP ${res.status}: ${errText}` });
-      }
-      const json = (await res.json()) as {
-        choices?: Array<{
-          message?: { content?: string; reasoning_content?: string; reasoning?: string };
-        }>;
-      };
-      const msg = json.choices?.[0]?.message;
-      const text = msg?.content ?? "";
-      const reasoning = msg?.reasoning_content ?? msg?.reasoning;
-      return { ok: true, text, ...(reasoning ? { reasoning } : {}) };
-    } catch (err) {
-      return reply.code(502).send({
-        error: err instanceof Error ? err.message : "Failed to reach AI provider from host",
-      });
-    }
-  });
+  registerAIProxyRoutes(app);
 
   app.post("/api/system/server-config", async (req, reply) => {
     requireAdmin(req);

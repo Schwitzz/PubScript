@@ -43,6 +43,8 @@ export class HunspellSpellEngine implements SpellEngine {
   private source: HunspellDictSource;
   private engine: Hunspell | null = null;
   private loading: Promise<Hunspell> | null = null;
+  private customWords = new Set<string>();
+  private disposed = false;
 
   constructor(source: HunspellDictSource = { aff: EN_US_AFF, dic: EN_US_DIC }) {
     this.source = source;
@@ -54,6 +56,13 @@ export class HunspellSpellEngine implements SpellEngine {
     if (this.loading) return this.loading;
     this.loading = createHunspellFromStrings(this.source.aff, this.source.dic).then(
       (instance) => {
+        if (this.disposed) {
+          instance.dispose();
+          return instance;
+        }
+        for (const word of this.customWords) {
+          instance.addWord(word);
+        }
         this.engine = instance;
         return instance;
       },
@@ -67,20 +76,32 @@ export class HunspellSpellEngine implements SpellEngine {
 
   /** Add a word to the in-memory dictionary so it is no longer flagged. */
   addWord(word: string): void {
+    const clean = word.trim();
+    if (!clean) return;
+    this.customWords.add(clean);
     if (!this.engine) return;
-    this.engine.addWord(word);
+    this.engine.addWord(clean);
   }
 
   async check(text: string): Promise<SpellError[]> {
     const instance = await this.load();
+    if (this.disposed) return [];
     return findSpellErrors(text, (word) => {
-      if (!instance) return null;
-      return instance.testSpelling(word) ? null : toCandidates(instance.getSpellingSuggestions(word));
+      if (!instance || this.disposed) return null;
+      if (this.customWords.has(word) || this.customWords.has(word.toLowerCase())) {
+        return null;
+      }
+      const normalized = word.includes("’") ? word.replace(/’/g, "'") : word;
+      if (instance.testSpelling(word) || (normalized !== word && instance.testSpelling(normalized))) {
+        return null;
+      }
+      return toCandidates(instance.getSpellingSuggestions(normalized));
     });
   }
 
   /** Release the WASM instance. */
   dispose(): void {
+    this.disposed = true;
     this.engine?.dispose();
     this.engine = null;
     this.loading = null;
