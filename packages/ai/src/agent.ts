@@ -18,12 +18,13 @@ import { allocateBudget, DEFAULT_BUDGET } from "@pubscript/core";
 import { getProvider } from "./providers/adapters.js";
 import { enforceBudget, measureBudget } from "./client.js";
 import { normalizeThinking } from "./thinking.js";
-import type {
-  CallOptions,
-  CompletionUsage,
-  Message,
-  ResolvedProvider,
-  StreamChunk,
+import {
+  messageText,
+  type CallOptions,
+  type CompletionUsage,
+  type Message,
+  type ResolvedProvider,
+  type StreamChunk,
 } from "./providers/types.js";
 
 /** The lifecycle status of an agent call, surfaced to the UI. */
@@ -109,7 +110,7 @@ export class AgentController {
     const output = typeof opts.thinking?.budget === "number" ? opts.thinking.budget : DEFAULT_BUDGET.output;
     const system = messages
       .filter((m) => m.role === "system")
-      .map((m) => m.content)
+      .map((m) => messageText(m.content))
       .join("\n");
     const history = messages.filter((m) => m.role !== "system");
     const measured = measureBudget(system, opts.contextText ?? "", history, output);

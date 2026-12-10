@@ -18,14 +18,16 @@ import {
 
 import { BudgetExceededError } from "./errors.js";
 import { getProvider } from "./providers/adapters.js";
-import type {
-  CallOptions,
-  CompleteResult,
-  CompletionUsage,
-  Message,
-  ProviderAdapter,
-  ResolvedProvider,
-  StreamChunk,
+import {
+  countMessageImages,
+  messageText,
+  type CallOptions,
+  type CompleteResult,
+  type CompletionUsage,
+  type Message,
+  type ProviderAdapter,
+  type ResolvedProvider,
+  type StreamChunk,
 } from "./providers/types.js";
 
 /** The measured token breakdown used by the budget engine. */
@@ -43,6 +45,9 @@ export interface StreamResult {
   usage: CompletionUsage;
 }
 
+/** Conservative token estimate per attached image for budget accounting. */
+const TOKENS_PER_IMAGE = 1024;
+
 /** Measure the token breakdown of a prompt against the budget engine. */
 export function measureBudget(
   system: string,
@@ -50,10 +55,13 @@ export function measureBudget(
   history: Message[],
   output: number,
 ): MeasuredBudget {
+  const imageCount = history.reduce((sum, m) => sum + countMessageImages(m.content), 0);
   return {
     system: countTokens(system),
     context: countTokens(context),
-    history: countTokens(history.map((m) => `${m.role}: ${m.content}`).join("\n")),
+    history:
+      countTokens(history.map((m) => `${m.role}: ${messageText(m.content)}`).join("\n")) +
+      imageCount * TOKENS_PER_IMAGE,
     output,
   };
 }
@@ -112,7 +120,7 @@ function getAdapter(
   const output = outputBudget(opts);
   const system = messages
     .filter((m) => m.role === "system")
-    .map((m) => m.content)
+    .map((m) => messageText(m.content))
     .join("\n");
   const history = messages.filter((m) => m.role !== "system");
   const measured = measureBudget(system, opts.contextText ?? "", history, output);

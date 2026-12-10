@@ -53,10 +53,10 @@ function makeHttpError(status: number, payload: object): HttpError {
 }
 
 export async function buildApp() {
-  const app = Fastify({ logger: true, trustProxy: true });
+  const app = Fastify({ logger: true, trustProxy: true, bodyLimit: 20 * 1024 * 1024 });
   await app.register(cors, { origin: true, credentials: true });
   await app.register(cookie);
-  await app.register(websocket);
+  await app.register(websocket, { options: { maxPayload: 20 * 1024 * 1024 } });
 
   const db = openDb();
   app.decorate("db", db);

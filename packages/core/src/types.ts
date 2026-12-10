@@ -256,12 +256,25 @@ export type SessionKind = "session" | "agent";
 /** Role of a message within an AI session. */
 export type AIMessageRole = "system" | "user" | "assistant";
 
+/** A compressed image attachment carried on a user AI message (e.g. for mmproj vision). */
+export interface AIImageAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  /** Data URL (`data:image/jpeg;base64,...`) ready for multimodal API payloads & thumbnails. */
+  dataUrl: string;
+  width?: number | undefined;
+  height?: number | undefined;
+}
+
 /** A single message in an AI session. */
 export interface AIMessage {
   id: string;
   createdAt: string;
   role: AIMessageRole;
   content: string;
+  /** Optional image attachments sent with a user message when vision is enabled. */
+  images?: AIImageAttachment[] | undefined;
   /** Optional model thinking/reasoning trace captured during generation. */
   reasoning?: string | undefined;
   /** Optional elapsed generation/thinking duration in milliseconds. */

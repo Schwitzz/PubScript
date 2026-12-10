@@ -1024,6 +1024,25 @@ export function Settings() {
                 }}
               />
             </div>
+
+            <div className="ps-settings-toggle-row" style={{ marginTop: 12 }}>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(currentProvider.visionEnabled)}
+                  onChange={(e) =>
+                    updateProvider(currentProvider.id, { visionEnabled: e.target.checked })
+                  }
+                />
+                <span>
+                  <strong>Enable vision (image attachments)</strong>
+                </span>
+              </label>
+              <div className="ps-hint" style={{ marginTop: 4 }}>
+                Show the image attachment button (plus paste &amp; drag-and-drop) in the AI sidebar
+                for models with vision / mmproj support (e.g. Qwen4 with mmproj, GPT-4o, Claude, Gemini).
+              </div>
+            </div>
           </div>
         </div>
       )}

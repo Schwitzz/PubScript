@@ -11,13 +11,66 @@
 import { ProviderAuthError, UnknownProviderError } from "../errors.js";
 import { fetchWithRetry, parseSSEEvent, readSSEEvents } from "../http.js";
 import { normalizeThinking, splitThinkTags, ThinkTagParser } from "../thinking.js";
-import type {
-  CallOptions,
-  CompletionUsage,
-  Message,
-  ProviderAdapter,
-  ResolvedProvider,
+import {
+  messageText,
+  type CallOptions,
+  type CompletionUsage,
+  type Message,
+  type MessageContent,
+  type ProviderAdapter,
+  type ResolvedProvider,
 } from "./types.js";
+
+function parseDataUrl(url: string): { mimeType: string; data: string } | null {
+  const m = /^data:([^;,]+);base64,(.+)$/i.exec(url);
+  if (!m || !m[1] || !m[2]) return null;
+  return { mimeType: m[1], data: m[2] };
+}
+
+function toAnthropicContent(content: MessageContent): unknown {
+  if (typeof content === "string") return content;
+  return content.map((part) => {
+    if (part.type === "text") {
+      return { type: "text", text: part.text };
+    }
+    const parsed = parseDataUrl(part.image_url.url);
+    if (parsed) {
+      return {
+        type: "image",
+        source: {
+          type: "base64",
+          media_type: parsed.mimeType,
+          data: parsed.data,
+        },
+      };
+    }
+    return {
+      type: "image",
+      source: { type: "url", url: part.image_url.url },
+    };
+  });
+}
+
+function toGoogleParts(content: MessageContent): Array<Record<string, unknown>> {
+  if (typeof content === "string") return [{ text: content }];
+  const parts: Array<Record<string, unknown>> = [];
+  for (const part of content) {
+    if (part.type === "text") {
+      parts.push({ text: part.text });
+    } else {
+      const parsed = parseDataUrl(part.image_url.url);
+      if (parsed) {
+        parts.push({
+          inline_data: {
+            mime_type: parsed.mimeType,
+            data: parsed.data,
+          },
+        });
+      }
+    }
+  }
+  return parts.length > 0 ? parts : [{ text: "" }];
+}
 
 /** Normalize a raw provider usage + optional local timings object into our canonical shape. */
 function normalizeUsage(
@@ -264,7 +317,7 @@ function createAnthropicAdapter(config: ResolvedProvider): ProviderAdapter {
     async* stream(messages: Message[], opts: CallOptions) {
       const system = messages
         .filter((m) => m.role === "system")
-        .map((m) => m.content)
+        .map((m) => messageText(m.content))
         .join("\n");
       const nonSystem = messages.filter((m) => m.role !== "system");
 
@@ -277,7 +330,7 @@ function createAnthropicAdapter(config: ResolvedProvider): ProviderAdapter {
         ...(system ? { system } : {}),
         messages: nonSystem.map((m) => ({
           role: m.role as "user" | "assistant",
-          content: m.content,
+          content: toAnthropicContent(m.content),
         })),
         ...normalizeThinking(config.kind, opts.thinking ?? config.thinking),
         ...opts.extraBody,
@@ -320,7 +373,7 @@ function createAnthropicAdapter(config: ResolvedProvider): ProviderAdapter {
     async complete(messages: Message[], opts: CallOptions) {
       const system = messages
         .filter((m) => m.role === "system")
-        .map((m) => m.content)
+        .map((m) => messageText(m.content))
         .join("\n");
       const nonSystem = messages.filter((m) => m.role !== "system");
 
@@ -333,7 +386,7 @@ function createAnthropicAdapter(config: ResolvedProvider): ProviderAdapter {
         ...(system ? { system } : {}),
         messages: nonSystem.map((m) => ({
           role: m.role as "user" | "assistant",
-          content: m.content,
+          content: toAnthropicContent(m.content),
         })),
         ...normalizeThinking(config.kind, opts.thinking ?? config.thinking),
         ...opts.extraBody,
@@ -401,7 +454,7 @@ function createGoogleAdapter(config: ResolvedProvider): ProviderAdapter {
       const body = {
         contents: messages.map((m) => ({
           role: m.role === "system" ? "user" : m.role,
-          parts: [{ text: m.content }],
+          parts: toGoogleParts(m.content),
         })),
         generationConfig: {
           temperature: opts.temperature ?? config.temperature ?? 0.7,
@@ -452,7 +505,7 @@ function createGoogleAdapter(config: ResolvedProvider): ProviderAdapter {
       const body = {
         contents: messages.map((m) => ({
           role: m.role === "system" ? "user" : m.role,
-          parts: [{ text: m.content }],
+          parts: toGoogleParts(m.content),
         })),
         generationConfig: {
           temperature: opts.temperature ?? config.temperature ?? 0.7,

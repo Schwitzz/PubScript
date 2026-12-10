@@ -226,6 +226,8 @@ export interface AIProviderSetting {
   apiKey: string;
   defaultModel: string;
   models: string[];
+  /** When enabled, shows the image attachment button & paste/drop support in the AI sidebar. */
+  visionEnabled?: boolean;
 }
 
 export interface AIAgentConfig {

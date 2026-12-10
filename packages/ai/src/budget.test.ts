@@ -81,7 +81,7 @@ describe("measureBudget", () => {
       { role: "user", content: "Summarize this chapter." },
     ];
     const measured = measureBudget(
-      messages.find((m) => m.role === "system")!.content,
+      String(messages.find((m) => m.role === "system")!.content),
       "retrieved context",
       messages.filter((m) => m.role !== "system"),
       DEFAULT_BUDGET.output,

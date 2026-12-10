@@ -57,10 +57,33 @@ export interface ResolvedProvider extends ProviderConfig {
   baseUrl: string;
 }
 
-/** A chat message. Only text content is carried in v1. */
+/** A single multimodal content part (OpenAI-compatible wire shape). */
+export type MessageContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+
+/** Message content: plain text or multimodal text + image parts. */
+export type MessageContent = string | MessageContentPart[];
+
+/** Extract the plain text portion of a message's content. */
+export function messageText(content: MessageContent): string {
+  if (typeof content === "string") return content;
+  return content
+    .filter((p): p is { type: "text"; text: string } => p.type === "text")
+    .map((p) => p.text)
+    .join("\n");
+}
+
+/** Count how many image parts a message carries. */
+export function countMessageImages(content: MessageContent): number {
+  if (typeof content === "string") return 0;
+  return content.filter((p) => p.type === "image_url").length;
+}
+
+/** A chat message supporting plain text or multimodal text + image parts. */
 export interface Message {
   role: "system" | "user" | "assistant";
-  content: string;
+  content: MessageContent;
 }
 
 /** Options for a single completion call. */

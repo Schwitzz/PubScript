@@ -2,9 +2,60 @@ import type { FastifyInstance } from "fastify";
 import { WebSocket } from "ws";
 import { bearerToken, requireAuth, userFromToken } from "./auth.js";
 
+export type AIProxyContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+
+export type AIProxyMessageContent = string | AIProxyContentPart[];
+
 export interface AIProxyMessage {
   role: string;
-  content: string;
+  content: AIProxyMessageContent;
+}
+
+function proxyMessageText(content: AIProxyMessageContent): string {
+  if (typeof content === "string") return content;
+  return content
+    .filter((p): p is { type: "text"; text: string } => p.type === "text")
+    .map((p) => p.text)
+    .join("\n");
+}
+
+function parseProxyDataUrl(url: string): { mimeType: string; data: string } | null {
+  const m = /^data:([^;,]+);base64,(.+)$/i.exec(url);
+  if (!m || !m[1] || !m[2]) return null;
+  return { mimeType: m[1], data: m[2] };
+}
+
+function toAnthropicProxyContent(content: AIProxyMessageContent): unknown {
+  if (typeof content === "string") return content;
+  return content.map((part) => {
+    if (part.type === "text") return { type: "text", text: part.text };
+    const parsed = parseProxyDataUrl(part.image_url.url);
+    if (parsed) {
+      return {
+        type: "image",
+        source: { type: "base64", media_type: parsed.mimeType, data: parsed.data },
+      };
+    }
+    return { type: "image", source: { type: "url", url: part.image_url.url } };
+  });
+}
+
+function toGoogleProxyParts(content: AIProxyMessageContent): Array<Record<string, unknown>> {
+  if (typeof content === "string") return [{ text: content }];
+  const parts: Array<Record<string, unknown>> = [];
+  for (const part of content) {
+    if (part.type === "text") {
+      parts.push({ text: part.text });
+    } else {
+      const parsed = parseProxyDataUrl(part.image_url.url);
+      if (parsed) {
+        parts.push({ inline_data: { mime_type: parsed.mimeType, data: parsed.data } });
+      }
+    }
+  }
+  return parts.length > 0 ? parts : [{ text: "" }];
 }
 
 export interface AIProxyThinking {
@@ -208,13 +259,13 @@ function buildUpstreamSpec(body: AIProxyChatBody, stream: boolean): {
   if (kind === "anthropic") {
     const systemMsg = messages
       .filter((m) => m.role === "system")
-      .map((m) => m.content)
+      .map((m) => proxyMessageText(m.content))
       .join("\n\n");
     const chatMsgs = messages
       .filter((m) => m.role !== "system")
       .map((m) => ({
         role: m.role === "assistant" ? "assistant" : "user",
-        content: m.content,
+        content: toAnthropicProxyContent(m.content),
       }));
     const url = baseUrl.endsWith("/messages")
       ? baseUrl
@@ -267,7 +318,7 @@ function buildUpstreamSpec(body: AIProxyChatBody, stream: boolean): {
       payload: {
         contents: messages.map((m) => ({
           role: m.role === "assistant" ? "model" : "user",
-          parts: [{ text: m.content }],
+          parts: toGoogleProxyParts(m.content),
         })),
         generationConfig: {
           temperature,

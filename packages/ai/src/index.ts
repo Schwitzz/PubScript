@@ -88,7 +88,8 @@ export {
 } from "./budget.js";
 export type { Budget } from "./budget.js";
 
-// Types
+// Types & multimodal message helpers
+export { messageText, countMessageImages } from "./providers/types.js";
 export type {
   ProviderKind,
   ThinkingConfig,
@@ -96,6 +97,8 @@ export type {
   ProviderConfig,
   ResolvedProvider,
   Message,
+  MessageContent,
+  MessageContentPart,
   CallOptions,
   CompletionUsage,
   StreamEventType,

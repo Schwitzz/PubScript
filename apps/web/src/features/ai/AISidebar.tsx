@@ -16,6 +16,7 @@ import {
 } from "@pubscript/ai";
 import {
   countTokens,
+  type AIImageAttachment,
   type AIMessage,
   type AINote,
   type AISession,
@@ -39,6 +40,11 @@ import {
   type AutoEntityTarget,
 } from "./auto-entity.js";
 import { shouldPreferHostProxy } from "./host-routing.js";
+import {
+  buildMultimodalContent,
+  MAX_AI_IMAGE_ATTACHMENTS,
+  prepareImageAttachment,
+} from "./image-utils.js";
 
 type SidebarTab = "chat" | "suggestions" | "notes";
 
@@ -486,6 +492,8 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
   const [focusedIndex, setFocusedIndex] = useState(0);
   const [draftEdits, setDraftEdits] = useState<Record<string, string>>({});
   const [input, setInput] = useState("");
+  const [pendingImages, setPendingImages] = useState<AIImageAttachment[]>([]);
+  const [isDragOver, setIsDragOver] = useState(false);
   const [sending, setSending] = useState(false);
   const [streamingPhase, setStreamingPhase] = useState<AgentStatus | "connecting">("idle");
   const [thinkingStage, setThinkingStage] = useState<string>("");
@@ -514,6 +522,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const thinkingScrollRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
 
   const activeChapter = useMemo(
     () => chapters.find((c) => c.id === activeChapterId) ?? chapters[0] ?? null,
@@ -835,7 +844,10 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
     }
   };
 
-  const runPromptWithLineSuggestions = async (promptText: string) => {
+  const runPromptWithLineSuggestions = async (
+    promptText: string,
+    attachedImages: AIImageAttachment[] = [],
+  ) => {
     if (!aiStore || sending) return;
 
     let sessionId = activeSessionId;
@@ -864,6 +876,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
       await aiStore.addMessage(sessionId, {
         role: "user",
         content: promptText,
+        ...(attachedImages.length > 0 ? { images: attachedImages } : {}),
       });
       setMessages(await aiStore.listMessages(sessionId));
 
@@ -1003,19 +1016,26 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
         : undefined;
 
       try {
+        const visionOn = Boolean(activeProvider.visionEnabled);
         const historyMsgs = (await aiStore.listMessages(sessionId)).map((m) => ({
           role: m.role,
           content: m.content,
+          images: visionOn ? m.images : undefined,
         }));
 
-        const messagesWithContext = historyMsgs.map((m, idx) =>
-          idx === historyMsgs.length - 1 && m.role === "user"
-            ? {
-                role: "user" as const,
-                content: `--- MANUSCRIPT CONTEXT ---\n${contextText}\n\n--- AUTHOR PROMPT ---\n${m.content}`,
-              }
-            : m,
-        );
+        const messagesWithContext = historyMsgs.map((m, idx) => {
+          const textBody =
+            idx === historyMsgs.length - 1 && m.role === "user"
+              ? `--- MANUSCRIPT CONTEXT ---\n${contextText}\n\n--- AUTHOR PROMPT ---\n${m.content}`
+              : m.content;
+          return {
+            role: m.role,
+            content:
+              m.role === "user" && m.images && m.images.length > 0
+                ? buildMultimodalContent(textBody, m.images)
+                : textBody,
+          };
+        });
 
         const requestMessages = [
           {
@@ -1609,12 +1629,46 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
     }
   };
 
+  const visionEnabled = Boolean(activeProvider?.visionEnabled);
+
+  useEffect(() => {
+    if (!visionEnabled && pendingImages.length > 0) {
+      setPendingImages([]);
+    }
+  }, [visionEnabled, pendingImages.length]);
+
+  const handleAttachImageFiles = async (files: FileList | File[]) => {
+    if (!visionEnabled) return;
+    const imageFiles = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    if (imageFiles.length === 0) return;
+
+    const remaining = Math.max(0, MAX_AI_IMAGE_ATTACHMENTS - pendingImages.length);
+    if (remaining === 0) {
+      toast.info(`Maximum ${MAX_AI_IMAGE_ATTACHMENTS} images per message`);
+      return;
+    }
+
+    const slice = imageFiles.slice(0, remaining);
+    try {
+      const prepared = await Promise.all(slice.map((f) => prepareImageAttachment(f)));
+      setPendingImages((prev) => [...prev, ...prepared].slice(0, MAX_AI_IMAGE_ATTACHMENTS));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not attach image");
+    }
+  };
+
+  const handleRemovePendingImage = (id: string) => {
+    setPendingImages((prev) => prev.filter((img) => img.id !== id));
+  };
+
   const handleSendMessage = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!input.trim() || sending) return;
-    const text = input.trim();
+    const imagesToSend = visionEnabled ? pendingImages : [];
+    if ((!input.trim() && imagesToSend.length === 0) || sending) return;
+    const text = input.trim() || "Describe this image.";
     setInput("");
-    await runPromptWithLineSuggestions(text);
+    setPendingImages([]);
+    await runPromptWithLineSuggestions(text, imagesToSend);
   };
 
   const advanceAndHighlightNext = (
@@ -2214,6 +2268,18 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
                       <div className="ps-ai-thought-body">{m.reasoning}</div>
                     </details>
                   )}
+                  {m.role === "user" && m.images && m.images.length > 0 && (
+                    <div className="ps-ai-msg-images">
+                      {m.images.map((img) => (
+                        <img
+                          key={img.id}
+                          src={img.dataUrl}
+                          alt={img.name}
+                          className="ps-ai-msg-image"
+                        />
+                      ))}
+                    </div>
+                  )}
                   <div className="ps-ai-msg-text">
                     {renderMessageWithLineLinks(m.content)}
                   </div>
@@ -2309,17 +2375,75 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
             })()}
           </div>
 
-          <form onSubmit={(e) => void handleSendMessage(e)} className="ps-ai-composer">
+          <form
+            onSubmit={(e) => void handleSendMessage(e)}
+            className={`ps-ai-composer${isDragOver ? " is-dragover" : ""}`}
+            onDragOver={(e) => {
+              if (!visionEnabled) return;
+              e.preventDefault();
+              setIsDragOver(true);
+            }}
+            onDragLeave={() => setIsDragOver(false)}
+            onDrop={(e) => {
+              if (!visionEnabled) return;
+              e.preventDefault();
+              setIsDragOver(false);
+              if (e.dataTransfer?.files?.length) {
+                void handleAttachImageFiles(e.dataTransfer.files);
+              }
+            }}
+          >
+            {visionEnabled && pendingImages.length > 0 && (
+              <div className="ps-ai-attachments" aria-label="Attached images">
+                {pendingImages.map((img) => (
+                  <div key={img.id} className="ps-ai-attach-chip">
+                    <img
+                      src={img.dataUrl}
+                      alt={img.name}
+                      className="ps-ai-attach-thumb"
+                    />
+                    <span className="ps-ai-attach-name" title={img.name}>
+                      {img.name}
+                    </span>
+                    <button
+                      type="button"
+                      className="ps-ai-attach-remove"
+                      aria-label={`Remove ${img.name}`}
+                      onClick={() => handleRemovePendingImage(img.id)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             <textarea
               className="ps-input ps-ai-input"
               rows={2}
               placeholder={
                 activeAgent.role === "auto-entity"
                   ? "Ask Auto-Entity to scan or suggest updates…"
-                  : `Message ${activeAgent.name}…`
+                  : visionEnabled
+                    ? `Message ${activeAgent.name}… (paste or drop images)`
+                    : `Message ${activeAgent.name}…`
               }
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              onPaste={(e) => {
+                if (!visionEnabled) return;
+                const items = e.clipboardData?.items;
+                if (!items) return;
+                const files: File[] = [];
+                for (const item of Array.from(items)) {
+                  if (item.kind === "file" && item.type.startsWith("image/")) {
+                    const f = item.getAsFile();
+                    if (f) files.push(f);
+                  }
+                }
+                if (files.length > 0) {
+                  void handleAttachImageFiles(files);
+                }
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
@@ -2328,7 +2452,35 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
               }}
             />
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-              <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+              <div style={{ display: "flex", gap: 4, flexWrap: "wrap", alignItems: "center" }}>
+                {visionEnabled && (
+                  <>
+                    <input
+                      ref={imageInputRef}
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      style={{ display: "none" }}
+                      aria-label="Attach reference image"
+                      onChange={(e) => {
+                        if (e.target.files?.length) {
+                          void handleAttachImageFiles(e.target.files);
+                        }
+                        e.target.value = "";
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="ps-btn ps-btn-ghost ps-btn-sm ps-ai-attach-btn"
+                      onClick={() => imageInputRef.current?.click()}
+                      disabled={sending || pendingImages.length >= MAX_AI_IMAGE_ATTACHMENTS}
+                      title="Attach image for vision / mmproj model"
+                      aria-label="Attach image"
+                    >
+                      🖼️
+                    </button>
+                  </>
+                )}
                 {activeSession && (
                   <button
                     type="button"
@@ -2355,7 +2507,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
                   type="submit"
                   variant="primary"
                   size="sm"
-                  disabled={!input.trim() || sending}
+                  disabled={(!input.trim() && (!visionEnabled || pendingImages.length === 0)) || sending}
                 >
                   {sending
                     ? streamingPhase === "streaming"
