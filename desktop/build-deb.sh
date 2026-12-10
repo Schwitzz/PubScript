@@ -5,11 +5,11 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 PKG_NAME="pubscript"
-PKG_VERSION="0.3.0"
+PKG_VERSION="${PUBSCRIPT_VERSION:-$(node -p "JSON.parse(require('node:fs').readFileSync('package.json','utf8')).version")}"
 ARCH="amd64"
 DEB_NAME="${PKG_NAME}_${PKG_VERSION}_${ARCH}.deb"
 
-STAGE_ROOT="/tmp/opencode/pubscript-deb-stage"
+STAGE_ROOT="${PUBSCRIPT_DEB_STAGE:-/tmp/opencode/pubscript-deb-stage}"
 STAGE_DIR="${STAGE_ROOT}/${PKG_NAME}_${PKG_VERSION}_${ARCH}"
 
 echo "==> [1/6] Building production web bundle (apps/web/dist)..."
@@ -27,10 +27,10 @@ mkdir -p \
   "$STAGE_DIR/opt/pubscript/server/dist"
 
 echo "==> [3/6] Bundling server entry and native SQLite/Argon2 runtime modules..."
-cat > "$STAGE_DIR/opt/pubscript/package.json" <<'EOF'
+cat > "$STAGE_DIR/opt/pubscript/package.json" <<EOF
 {
   "name": "pubscript-desktop-runtime",
-  "version": "0.3.0",
+  "version": "${PKG_VERSION}",
   "private": true,
   "type": "module"
 }

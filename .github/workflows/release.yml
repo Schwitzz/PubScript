@@ -1,0 +1,145 @@
+name: Release (.deb)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. v0.3.0). Defaults to v<package.json version>."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release-deb:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install native desktop build dependencies
+        run: |
+          if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo"; fi
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            libgtk-3-dev \
+            dpkg-dev
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Resolve release version and tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          PKG_VER="$(node -p "JSON.parse(require('node:fs').readFileSync('package.json','utf8')).version")"
+          if [ -n "$INPUT_TAG" ]; then
+            TAG_NAME="$INPUT_TAG"
+          elif [ "$REF_TYPE" = "tag" ]; then
+            TAG_NAME="$REF_NAME"
+          else
+            TAG_NAME="v${PKG_VER}"
+          fi
+          VERSION="${TAG_NAME#v}"
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "deb_name=pubscript_${VERSION}_amd64.deb" >> "$GITHUB_OUTPUT"
+          echo "Resolved tag=${TAG_NAME}, version=${VERSION}"
+
+      - name: Build .deb package
+        env:
+          PUBSCRIPT_VERSION: ${{ steps.meta.outputs.version }}
+          PUBSCRIPT_DEB_STAGE: ${{ runner.temp }}/pubscript-deb-stage
+        run: bash desktop/build-deb.sh
+
+      - name: Create Gitea release and upload .deb asset
+        env:
+          API_URL: ${{ github.api_url }}
+          REPO: ${{ github.repository }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.meta.outputs.tag }}
+          DEB_NAME: ${{ steps.meta.outputs.deb_name }}
+        run: |
+          set -euo pipefail
+          DEB_PATH="dist/${DEB_NAME}"
+          test -f "$DEB_PATH"
+
+          AUTH="Authorization: token ${TOKEN}"
+          BASE="${API_URL}/repos/${REPO}"
+
+          # Check if a release for this tag already exists
+          REL_HTTP="$(curl -s -o /tmp/rel.json -w "%{http_code}" -H "$AUTH" "${BASE}/releases/tags/${TAG_NAME}")"
+          if [ "$REL_HTTP" = "200" ]; then
+            RELEASE_ID="$(node -p "JSON.parse(require('node:fs').readFileSync('/tmp/rel.json','utf8')).id")"
+            echo "Using existing release id=${RELEASE_ID} for tag ${TAG_NAME}"
+
+            # Remove any existing asset with the same filename so re-runs stay clean
+            EXISTING_ASSET_IDS="$(node -e "
+              const rel = JSON.parse(require('node:fs').readFileSync('/tmp/rel.json','utf8'));
+              for (const a of rel.assets || []) {
+                if (a.name === process.env.DEB_NAME) console.log(a.id);
+              }
+            ")"
+            for AID in $EXISTING_ASSET_IDS; do
+              echo "Deleting previous asset id=${AID} (${DEB_NAME})"
+              curl -fsSL -X DELETE -H "$AUTH" "${BASE}/releases/${RELEASE_ID}/assets/${AID}" >/dev/null
+            done
+          else
+            TAG_BODY="$(git tag -l --format='%(contents)' "${TAG_NAME}" | sed '/^[[:space:]]*$/d' || true)"
+            if [ -z "$TAG_BODY" ]; then
+              TAG_BODY="$(git log -1 --pretty=%B)"
+            fi
+            PAYLOAD="$(node -e "
+              console.log(JSON.stringify({
+                tag_name: process.env.TAG_NAME,
+                name: 'PubScript ' + process.env.TAG_NAME,
+                body: process.argv[1],
+                draft: false,
+                prerelease: /-/.test(process.env.TAG_NAME)
+              }));
+            " "$TAG_BODY")"
+
+            CREATE_HTTP="$(curl -s -o /tmp/rel.json -w "%{http_code}" -X POST \
+              -H "$AUTH" -H "Content-Type: application/json" \
+              -d "$PAYLOAD" "${BASE}/releases")"
+            if [ "$CREATE_HTTP" != "201" ]; then
+              echo "Failed to create release (HTTP ${CREATE_HTTP}):"
+              cat /tmp/rel.json
+              exit 1
+            fi
+            RELEASE_ID="$(node -p "JSON.parse(require('node:fs').readFileSync('/tmp/rel.json','utf8')).id")"
+            echo "Created release id=${RELEASE_ID} for tag ${TAG_NAME}"
+          fi
+
+          # Upload the .deb asset
+          UPLOAD_HTTP="$(curl -s -o /tmp/asset.json -w "%{http_code}" -X POST \
+            -H "$AUTH" \
+            -F "attachment=@${DEB_PATH}" \
+            "${BASE}/releases/${RELEASE_ID}/assets?name=${DEB_NAME}")"
+          if [ "$UPLOAD_HTTP" != "201" ]; then
+            echo "Failed to upload asset (HTTP ${UPLOAD_HTTP}):"
+            cat /tmp/asset.json
+            exit 1
+          fi
+          echo "Uploaded ${DEB_NAME} to release ${TAG_NAME}:"
+          cat /tmp/asset.json
