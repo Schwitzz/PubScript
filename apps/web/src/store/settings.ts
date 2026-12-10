@@ -15,6 +15,7 @@ import {
 } from "@pubscript/ai";
 import { createUlid } from "@pubscript/core";
 import type { AutoEntityTarget } from "../features/ai/auto-entity.js";
+import { shouldPreferHostProxy } from "../features/ai/host-routing.js";
 
 export type Density = "compact" | "comfortable";
 export type IndentStyle = "none" | "minimal" | "standard" | "deep";
@@ -718,32 +719,42 @@ export const useSettings = create<SettingsStore>((set, get) => {
       if (!provider) return [];
 
       const foundModels = new Set<string>(provider.models);
-      try {
-        const base = provider.baseUrl.replace(/\/+$/, "");
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 1800);
+      // When the provider lives on the host machine / LAN (unreachable from a
+      // remote browser), skip the direct probe and go straight to the host proxy.
+      const preferHostProxy = shouldPreferHostProxy(provider.baseUrl ?? "");
+      let needsHostProxy = preferHostProxy;
+      if (!preferHostProxy) {
         try {
-          const headers: Record<string, string> = {};
-          if (provider.apiKey) {
-            headers.Authorization = `Bearer ${provider.apiKey}`;
-          }
-          const res = await fetch(`${base}/models`, {
-            headers,
-            signal: controller.signal,
-          });
-          if (res.ok) {
-            const json = (await res.json()) as { data?: Array<{ id?: string }> };
-            for (const item of json.data ?? []) {
-              if (typeof item.id === "string" && item.id.trim()) {
-                foundModels.add(item.id.trim());
+          const base = provider.baseUrl.replace(/\/+$/, "");
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 1800);
+          try {
+            const headers: Record<string, string> = {};
+            if (provider.apiKey) {
+              headers.Authorization = `Bearer ${provider.apiKey}`;
+            }
+            const res = await fetch(`${base}/models`, {
+              headers,
+              signal: controller.signal,
+            });
+            if (res.ok) {
+              const json = (await res.json()) as { data?: Array<{ id?: string }> };
+              for (const item of json.data ?? []) {
+                if (typeof item.id === "string" && item.id.trim()) {
+                  foundModels.add(item.id.trim());
+                }
               }
             }
+          } finally {
+            clearTimeout(timer);
           }
-        } finally {
-          clearTimeout(timer);
+        } catch {
+          /* endpoint unreachable directly from browser; try host proxy */
+          needsHostProxy = true;
         }
-      } catch {
-        /* endpoint unreachable directly from browser; try host proxy */
+      }
+
+      if (needsHostProxy) {
         try {
           const authToken =
             typeof localStorage !== "undefined"

@@ -246,6 +246,8 @@ describe("AI host streaming proxy", () => {
       });
       expect(streamRes.statusCode).toBe(200);
       expect(streamRes.headers["content-type"]).toContain("text/event-stream");
+      expect(streamRes.headers["content-encoding"]).toBe("identity");
+      expect(streamRes.headers["x-accel-buffering"]).toBe("no");
       expect(streamRes.body).toContain('"type":"status","status":"thinking"');
       expect(streamRes.body).toContain('"type":"reasoning","reasoning":"Thinking first..."');
       expect(streamRes.body).toContain('"type":"reasoning","reasoning":"More thought"');
@@ -253,6 +255,134 @@ describe("AI host streaming proxy", () => {
       expect(streamRes.body).toContain("data: [DONE]");
     } finally {
       globalThis.fetch = originalFetch;
+      await app.close();
+    }
+  });
+});
+
+describe("AI WebSocket streaming proxy", () => {
+  it("streams status/reasoning/text/done frames over /api/ai/ws", async () => {
+    const app = await buildApp();
+    const originalFetch = globalThis.fetch;
+    try {
+      const bootRes = await app.inject({ method: "POST", url: "/api/auth/bootstrap-admin" });
+      const { token } = bootRes.json() as { token: string };
+
+      // Mock the upstream provider with an SSE stream.
+      globalThis.fetch = (async () => {
+        const encoder = new TextEncoder();
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: "WS thinking..." } }] })}\n\n`,
+              ),
+            );
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ choices: [{ delta: { content: "WS reply." } }] })}\n\n`,
+              ),
+            );
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            controller.close();
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      }) as typeof fetch;
+
+      await app.listen({ port: 0, host: "127.0.0.1" });
+      const addr = app.server.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      const wsUrl = `ws://127.0.0.1:${port}/api/ai/ws?token=${encodeURIComponent(token)}`;
+
+      const { WebSocket } = await import("ws");
+      const ws = new WebSocket(wsUrl);
+      const events: Array<Record<string, unknown>> = [];
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("WS stream timed out")), 5000);
+        ws.on("message", (data) => {
+          const ev = JSON.parse(String(data)) as Record<string, unknown>;
+          events.push(ev);
+          if (ev.type === "done") {
+            clearTimeout(timer);
+            resolve();
+          }
+        });
+        ws.on("error", (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+        ws.on("open", () => {
+          ws.send(
+            JSON.stringify({
+              type: "start",
+              payload: {
+                kind: "openai-compatible",
+                baseUrl: "http://localhost:11434/v1",
+                model: "test-model",
+                messages: [{ role: "user", content: "hi" }],
+                stream: true,
+              },
+            }),
+          );
+        });
+      });
+
+      const types = events.map((e) => e.type);
+      expect(types).toContain("status");
+      expect(types).toContain("reasoning");
+      expect(types).toContain("text");
+      expect(types).toContain("done");
+      expect(events.find((e) => e.type === "reasoning")?.reasoning).toBe("WS thinking...");
+      expect(events.find((e) => e.type === "text")?.text).toBe("WS reply.");
+      ws.close();
+    } finally {
+      globalThis.fetch = originalFetch;
+      await app.close();
+    }
+  });
+
+  it("closes with 4401 when the start frame carries an invalid token", async () => {
+    const app = await buildApp();
+    try {
+      await app.listen({ port: 0, host: "127.0.0.1" });
+      const addr = app.server.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      const wsUrl = `ws://127.0.0.1:${port}/api/ai/ws`;
+
+      const { WebSocket } = await import("ws");
+      const ws = new WebSocket(wsUrl);
+      const closeCode = await new Promise<number>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("WS close timed out")), 5000);
+        ws.on("close", (code) => {
+          clearTimeout(timer);
+          resolve(code);
+        });
+        ws.on("error", (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+        ws.on("open", () => {
+          ws.send(
+            JSON.stringify({
+              type: "start",
+              token: "not-a-valid-session-token",
+              payload: {
+                kind: "openai-compatible",
+                baseUrl: "http://localhost:11434/v1",
+                model: "test-model",
+                messages: [{ role: "user", content: "hi" }],
+                stream: true,
+              },
+            }),
+          );
+        });
+      });
+      expect(closeCode).toBe(4401);
+    } finally {
       await app.close();
     }
   });

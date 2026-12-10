@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
-import { requireAuth } from "./auth.js";
+import { WebSocket } from "ws";
+import { bearerToken, requireAuth, userFromToken } from "./auth.js";
 
 export interface AIProxyMessage {
   role: string;
@@ -313,11 +314,273 @@ function buildUpstreamSpec(body: AIProxyChatBody, stream: boolean): {
   };
 }
 
+export interface AIProxyUsage {
+  promptTokens: number;
+  completionTokens: number;
+  total: number;
+  tokensPerSec?: number;
+  promptMs?: number;
+  completionMs?: number;
+}
+
+export type AIStreamEvent =
+  | { type: "status"; status: "connecting" | "thinking" | "streaming" }
+  | { type: "reasoning"; reasoning: string }
+  | { type: "text"; text: string }
+  | { type: "done"; usage?: AIProxyUsage }
+  | { type: "error"; error: string };
+
+/**
+ * Runs a streaming completion against the upstream provider and pushes
+ * normalized events through `emit`. Shared by the SSE proxy route and the
+ * WebSocket proxy route so both transports produce identical event streams.
+ *
+ * Upstream HTTP errors are emitted as `{ type: "error" }` events (the SSE
+ * route flushes its 200 headers before contacting the provider so reverse
+ * proxies never buffer or time out while a model loads). Network failures
+ * throw and are handled by the caller.
+ */
+export async function streamUpstreamAI(
+  body: AIProxyChatBody,
+  signal: AbortSignal,
+  emit: (ev: AIStreamEvent) => void,
+): Promise<void> {
+  const spec = buildUpstreamSpec(body, true);
+  emit({ type: "status", status: "connecting" });
+
+  const upstreamRes = await fetch(spec.url, {
+    method: "POST",
+    headers: spec.headers,
+    body: JSON.stringify(spec.payload),
+    signal,
+  });
+
+  if (!upstreamRes.ok) {
+    const errText = await upstreamRes.text().catch(() => "");
+    emit({
+      type: "error",
+      error: `Provider HTTP ${upstreamRes.status}: ${errText}`,
+    });
+    return;
+  }
+
+  const contentType = upstreamRes.headers.get("content-type") ?? "";
+  const thinkParser = new ProxyThinkTagParser();
+  let finalUsage: AIProxyUsage | undefined;
+  let currentPhase: "connecting" | "thinking" | "streaming" = "connecting";
+
+  const setPhase = (phase: "thinking" | "streaming") => {
+    if (currentPhase !== phase) {
+      currentPhase = phase;
+      emit({ type: "status", status: phase });
+    }
+  };
+  const emitReasoning = (text: string) => {
+    if (!text) return;
+    setPhase("thinking");
+    emit({ type: "reasoning", reasoning: text });
+  };
+  const emitSegments = (segments: ThinkSegment[]) => {
+    for (const seg of segments) {
+      if (!seg.value) continue;
+      if (seg.kind === "reasoning") {
+        emitReasoning(seg.value);
+      } else {
+        setPhase("streaming");
+        emit({ type: "text", text: seg.value });
+      }
+    }
+  };
+
+  if (contentType.includes("application/json") || !upstreamRes.body) {
+    const json = (await upstreamRes.json()) as Record<string, unknown>;
+    if (spec.kind === "anthropic") {
+      const content = Array.isArray(json.content)
+        ? (json.content as Array<{ type?: string; text?: string; thinking?: string }>)
+        : [];
+      const reasoning = content
+        .filter((c) => c.type === "thinking")
+        .map((c) => c.thinking ?? "")
+        .join("");
+      const text = content
+        .filter((c) => c.type === "text" || (!c.type && c.text))
+        .map((c) => c.text ?? "")
+        .join("");
+      if (reasoning) emitSegments([{ kind: "reasoning", value: reasoning }]);
+      if (text) emitSegments(thinkParser.push(text));
+    } else if (spec.kind === "google") {
+      const candidates = Array.isArray(json.candidates)
+        ? (json.candidates as Array<{
+            content?: {
+              parts?: Array<{
+                text?: string;
+                thought?: boolean;
+                thinking?: { reasoning_text?: string };
+              }>;
+            };
+          }>)
+        : [];
+      for (const cand of candidates) {
+        for (const part of cand.content?.parts ?? []) {
+          if (part.thought && part.text) {
+            emitSegments([{ kind: "reasoning", value: part.text }]);
+          } else if (part.text) {
+            emitSegments(thinkParser.push(part.text));
+          }
+          if (part.thinking?.reasoning_text) {
+            emitSegments([{ kind: "reasoning", value: part.thinking.reasoning_text }]);
+          }
+        }
+      }
+    } else {
+      const choices = Array.isArray(json.choices)
+        ? (json.choices as Array<{ message?: Record<string, unknown> }>)
+        : [];
+      const msg = choices[0]?.message;
+      const explicitReasoning = extractReasoningFromRecord(msg);
+      const rawText = typeof msg?.content === "string" ? msg.content : "";
+      if (explicitReasoning) emitSegments([{ kind: "reasoning", value: explicitReasoning }]);
+      if (rawText) emitSegments(thinkParser.push(rawText));
+    }
+    emitSegments(thinkParser.flush());
+    emit({ type: "done", ...(finalUsage ? { usage: finalUsage } : {}) });
+    return;
+  }
+
+  for await (const rawEvent of readUpstreamSSE(upstreamRes.body)) {
+    if (signal.aborted) break;
+    if (rawEvent === "[DONE]") {
+      break;
+    }
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(rawEvent) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+
+    if (spec.kind === "anthropic") {
+      if (parsed.type === "content_block_delta") {
+        const delta = (parsed.delta ?? {}) as {
+          type?: string;
+          text?: string;
+          thinking?: string;
+        };
+        if (delta.type === "thinking_delta" && delta.thinking) {
+          emitReasoning(delta.thinking);
+        } else if (delta.type === "text_delta" && delta.text) {
+          emitSegments(thinkParser.push(delta.text));
+        }
+      } else if (parsed.type === "message_delta") {
+        const delta = (parsed.delta ?? {}) as { usage?: { output_tokens?: number } };
+        const usage = (parsed.usage ?? {}) as { input_tokens?: number };
+        if (delta.usage?.output_tokens !== undefined) {
+          const promptTokens = usage.input_tokens ?? 0;
+          const completionTokens = delta.usage.output_tokens;
+          finalUsage = {
+            promptTokens,
+            completionTokens,
+            total: promptTokens + completionTokens,
+          };
+        }
+      }
+      continue;
+    }
+
+    if (spec.kind === "google") {
+      const candidates = Array.isArray(parsed.candidates)
+        ? (parsed.candidates as Array<{
+            content?: {
+              parts?: Array<{
+                text?: string;
+                thought?: boolean;
+                thinking?: { reasoning_text?: string };
+              }>;
+            };
+          }>)
+        : [];
+      for (const cand of candidates) {
+        for (const part of cand.content?.parts ?? []) {
+          if (part.thought && part.text) {
+            emitReasoning(part.text);
+          } else if (part.text) {
+            emitSegments(thinkParser.push(part.text));
+          }
+          if (part.thinking?.reasoning_text) {
+            emitReasoning(part.thinking.reasoning_text);
+          }
+        }
+      }
+      const meta = parsed.usageMetadata as
+        | {
+            promptTokenCount?: number;
+            candidatesTokenCount?: number;
+            totalTokenCount?: number;
+          }
+        | undefined;
+      if (meta) {
+        finalUsage = {
+          promptTokens: meta.promptTokenCount ?? 0,
+          completionTokens: meta.candidatesTokenCount ?? 0,
+          total: meta.totalTokenCount ?? 0,
+        };
+      }
+      continue;
+    }
+
+    // OpenAI-compatible / Ollama / llama.cpp / LM Studio / OpenRouter
+    const choices = Array.isArray(parsed.choices)
+      ? (parsed.choices as Array<{ delta?: Record<string, unknown>; message?: Record<string, unknown> }>)
+      : [];
+    const delta = choices[0]?.delta ?? choices[0]?.message;
+    const deltaReasoning = extractReasoningFromRecord(delta);
+    if (deltaReasoning) {
+      emitReasoning(deltaReasoning);
+    }
+    if (typeof delta?.content === "string" && delta.content) {
+      emitSegments(thinkParser.push(delta.content));
+    }
+    const usage = parsed.usage as
+      | { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
+      | undefined;
+    const timings = parsed.timings as
+      | {
+          prompt_n?: number;
+          predicted_n?: number;
+          prompt_ms?: number;
+          predicted_ms?: number;
+          predicted_per_second?: number;
+        }
+      | undefined;
+    if (usage || timings) {
+      const promptTokens = usage?.prompt_tokens ?? timings?.prompt_n ?? 0;
+      const completionTokens = usage?.completion_tokens ?? timings?.predicted_n ?? 0;
+      finalUsage = {
+        promptTokens,
+        completionTokens,
+        total: usage?.total_tokens ?? promptTokens + completionTokens,
+        ...(typeof timings?.predicted_per_second === "number" &&
+        timings.predicted_per_second > 0
+          ? { tokensPerSec: Number(timings.predicted_per_second.toFixed(1)) }
+          : {}),
+        ...(typeof timings?.prompt_ms === "number"
+          ? { promptMs: timings.prompt_ms }
+          : {}),
+        ...(typeof timings?.predicted_ms === "number"
+          ? { completionMs: timings.predicted_ms }
+          : {}),
+      };
+    }
+  }
+
+  emitSegments(thinkParser.flush());
+  emit({ type: "done", ...(finalUsage ? { usage: finalUsage } : {}) });
+}
+
 export function registerAIProxyRoutes(app: FastifyInstance): void {
   const handleStreamProxy = async (req: any, reply: any) => {
     requireAuth(req);
     const body = (req.body ?? {}) as AIProxyChatBody;
-    const spec = buildUpstreamSpec(body, true);
 
     const abortController = new AbortController();
     const onClientClose = () => {
@@ -327,264 +590,40 @@ export function registerAIProxyRoutes(app: FastifyInstance): void {
     };
     reply.raw.on("close", onClientClose);
 
+    // Hijack and flush SSE headers BEFORE contacting the upstream provider so
+    // reverse proxies (e.g. Nginx Proxy Manager) never buffer or time out while
+    // a model loads / prefills. Upstream HTTP errors are delivered as SSE
+    // `error` events instead of HTTP status codes.
+    reply.hijack();
+    reply.raw.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "Content-Encoding": "identity",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    reply.raw.socket?.setNoDelay?.(true);
+    reply.raw.flushHeaders?.();
+
+    // Pad past Nginx's default 4 KB proxy_buffer_size so intermediate proxies
+    // flush the stream immediately. SSE comment lines (`:` prefix) are ignored.
+    reply.raw.write(`:${" ".repeat(4096)}\n\n`);
+
+    let keepalive: ReturnType<typeof setInterval> | undefined;
     try {
-      const upstreamRes = await fetch(spec.url, {
-        method: "POST",
-        headers: spec.headers,
-        body: JSON.stringify(spec.payload),
-        signal: abortController.signal,
-      });
-
-      if (!upstreamRes.ok) {
-        reply.raw.off("close", onClientClose);
-        const errText = await upstreamRes.text().catch(() => "");
-        return reply.code(upstreamRes.status).send({
-          error: `Provider HTTP ${upstreamRes.status}: ${errText}`,
-        });
-      }
-
-      reply.hijack();
-      reply.raw.writeHead(200, {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        Connection: "keep-alive",
-        "X-Accel-Buffering": "no",
-      });
-      reply.raw.flushHeaders?.();
-
-      const writeEvent = (ev: Record<string, unknown> | "[DONE]") => {
+      keepalive = setInterval(() => {
         if (reply.raw.writableEnded || reply.raw.destroyed) return;
-        const payload = ev === "[DONE]" ? "[DONE]" : JSON.stringify(ev);
-        reply.raw.write(`data: ${payload}\n\n`);
-      };
+        reply.raw.write(": keepalive\n\n");
+      }, 15_000);
 
-      let currentPhase: "connecting" | "thinking" | "streaming" | "done" = "connecting";
-      const setPhase = (phase: "thinking" | "streaming") => {
-        if (currentPhase !== phase) {
-          currentPhase = phase;
-          writeEvent({ type: "status", status: phase });
-        }
-      };
-
-      writeEvent({ type: "status", status: "connecting" });
-
-      const contentType = upstreamRes.headers.get("content-type") ?? "";
-      const thinkParser = new ProxyThinkTagParser();
-      let finalUsage:
-        | {
-            promptTokens: number;
-            completionTokens: number;
-            total: number;
-            tokensPerSec?: number;
-            promptMs?: number;
-            completionMs?: number;
-          }
-        | undefined;
-
-      const emitSegments = (segments: ThinkSegment[]) => {
-        for (const seg of segments) {
-          if (!seg.value) continue;
-          if (seg.kind === "reasoning") {
-            setPhase("thinking");
-            writeEvent({ type: "reasoning", reasoning: seg.value });
-          } else {
-            setPhase("streaming");
-            writeEvent({ type: "text", text: seg.value });
-          }
-        }
-      };
-
-      if (contentType.includes("application/json") || !upstreamRes.body) {
-        const json = (await upstreamRes.json()) as Record<string, unknown>;
-        if (spec.kind === "anthropic") {
-          const content = Array.isArray(json.content)
-            ? (json.content as Array<{ type?: string; text?: string; thinking?: string }>)
-            : [];
-          const reasoning = content
-            .filter((c) => c.type === "thinking")
-            .map((c) => c.thinking ?? "")
-            .join("");
-          const text = content
-            .filter((c) => c.type === "text" || (!c.type && c.text))
-            .map((c) => c.text ?? "")
-            .join("");
-          if (reasoning) emitSegments([{ kind: "reasoning", value: reasoning }]);
-          if (text) emitSegments(thinkParser.push(text));
-        } else if (spec.kind === "google") {
-          const candidates = Array.isArray(json.candidates)
-            ? (json.candidates as Array<{
-                content?: {
-                  parts?: Array<{
-                    text?: string;
-                    thought?: boolean;
-                    thinking?: { reasoning_text?: string };
-                  }>;
-                };
-              }>)
-            : [];
-          for (const cand of candidates) {
-            for (const part of cand.content?.parts ?? []) {
-              if (part.thought && part.text) {
-                emitSegments([{ kind: "reasoning", value: part.text }]);
-              } else if (part.text) {
-                emitSegments(thinkParser.push(part.text));
-              }
-              if (part.thinking?.reasoning_text) {
-                emitSegments([{ kind: "reasoning", value: part.thinking.reasoning_text }]);
-              }
-            }
-          }
-        } else {
-          const choices = Array.isArray(json.choices)
-            ? (json.choices as Array<{ message?: Record<string, unknown> }>)
-            : [];
-          const msg = choices[0]?.message;
-          const explicitReasoning = extractReasoningFromRecord(msg);
-          const rawText = typeof msg?.content === "string" ? msg.content : "";
-          if (explicitReasoning) emitSegments([{ kind: "reasoning", value: explicitReasoning }]);
-          if (rawText) emitSegments(thinkParser.push(rawText));
-        }
-        emitSegments(thinkParser.flush());
-        writeEvent({ type: "done", ...(finalUsage ? { usage: finalUsage } : {}) });
-        writeEvent("[DONE]");
+      await streamUpstreamAI(body, abortController.signal, (ev) => {
+        if (reply.raw.writableEnded || reply.raw.destroyed) return;
+        reply.raw.write(`data: ${JSON.stringify(ev)}\n\n`);
+      });
+      if (!reply.raw.writableEnded && !reply.raw.destroyed) {
+        reply.raw.write("data: [DONE]\n\n");
         reply.raw.end();
-        return;
       }
-
-      for await (const rawEvent of readUpstreamSSE(upstreamRes.body)) {
-        if (abortController.signal.aborted) break;
-        if (rawEvent === "[DONE]") {
-          break;
-        }
-        let parsed: Record<string, unknown>;
-        try {
-          parsed = JSON.parse(rawEvent) as Record<string, unknown>;
-        } catch {
-          continue;
-        }
-
-        if (spec.kind === "anthropic") {
-          if (parsed.type === "content_block_delta") {
-            const delta = (parsed.delta ?? {}) as {
-              type?: string;
-              text?: string;
-              thinking?: string;
-            };
-            if (delta.type === "thinking_delta" && delta.thinking) {
-              setPhase("thinking");
-              writeEvent({ type: "reasoning", reasoning: delta.thinking });
-            } else if (delta.type === "text_delta" && delta.text) {
-              emitSegments(thinkParser.push(delta.text));
-            }
-          } else if (parsed.type === "message_delta") {
-            const delta = (parsed.delta ?? {}) as { usage?: { output_tokens?: number } };
-            const usage = (parsed.usage ?? {}) as { input_tokens?: number };
-            if (delta.usage?.output_tokens !== undefined) {
-              const promptTokens = usage.input_tokens ?? 0;
-              const completionTokens = delta.usage.output_tokens;
-              finalUsage = {
-                promptTokens,
-                completionTokens,
-                total: promptTokens + completionTokens,
-              };
-            }
-          }
-          continue;
-        }
-
-        if (spec.kind === "google") {
-          const candidates = Array.isArray(parsed.candidates)
-            ? (parsed.candidates as Array<{
-                content?: {
-                  parts?: Array<{
-                    text?: string;
-                    thought?: boolean;
-                    thinking?: { reasoning_text?: string };
-                  }>;
-                };
-              }>)
-            : [];
-          for (const cand of candidates) {
-            for (const part of cand.content?.parts ?? []) {
-              if (part.thought && part.text) {
-                setPhase("thinking");
-                writeEvent({ type: "reasoning", reasoning: part.text });
-              } else if (part.text) {
-                emitSegments(thinkParser.push(part.text));
-              }
-              if (part.thinking?.reasoning_text) {
-                setPhase("thinking");
-                writeEvent({ type: "reasoning", reasoning: part.thinking.reasoning_text });
-              }
-            }
-          }
-          const meta = parsed.usageMetadata as
-            | {
-                promptTokenCount?: number;
-                candidatesTokenCount?: number;
-                totalTokenCount?: number;
-              }
-            | undefined;
-          if (meta) {
-            finalUsage = {
-              promptTokens: meta.promptTokenCount ?? 0,
-              completionTokens: meta.candidatesTokenCount ?? 0,
-              total: meta.totalTokenCount ?? 0,
-            };
-          }
-          continue;
-        }
-
-        // OpenAI-compatible / Ollama / llama.cpp / LM Studio / OpenRouter
-        const choices = Array.isArray(parsed.choices)
-          ? (parsed.choices as Array<{ delta?: Record<string, unknown>; message?: Record<string, unknown> }>)
-          : [];
-        const delta = choices[0]?.delta ?? choices[0]?.message;
-        const deltaReasoning = extractReasoningFromRecord(delta);
-        if (deltaReasoning) {
-          setPhase("thinking");
-          writeEvent({ type: "reasoning", reasoning: deltaReasoning });
-        }
-        if (typeof delta?.content === "string" && delta.content) {
-          emitSegments(thinkParser.push(delta.content));
-        }
-        const usage = parsed.usage as
-          | { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
-          | undefined;
-        const timings = parsed.timings as
-          | {
-              prompt_n?: number;
-              predicted_n?: number;
-              prompt_ms?: number;
-              predicted_ms?: number;
-              predicted_per_second?: number;
-            }
-          | undefined;
-        if (usage || timings) {
-          const promptTokens = usage?.prompt_tokens ?? timings?.prompt_n ?? 0;
-          const completionTokens = usage?.completion_tokens ?? timings?.predicted_n ?? 0;
-          finalUsage = {
-            promptTokens,
-            completionTokens,
-            total: usage?.total_tokens ?? promptTokens + completionTokens,
-            ...(typeof timings?.predicted_per_second === "number" &&
-            timings.predicted_per_second > 0
-              ? { tokensPerSec: Number(timings.predicted_per_second.toFixed(1)) }
-              : {}),
-            ...(typeof timings?.prompt_ms === "number"
-              ? { promptMs: timings.prompt_ms }
-              : {}),
-            ...(typeof timings?.predicted_ms === "number"
-              ? { completionMs: timings.predicted_ms }
-              : {}),
-          };
-        }
-      }
-
-      emitSegments(thinkParser.flush());
-      writeEvent({ type: "done", ...(finalUsage ? { usage: finalUsage } : {}) });
-      writeEvent("[DONE]");
-      reply.raw.end();
     } catch (err) {
       if (abortController.signal.aborted) {
         if (!reply.raw.writableEnded) {
@@ -594,16 +633,13 @@ export function registerAIProxyRoutes(app: FastifyInstance): void {
       }
       const message =
         err instanceof Error ? err.message : "Failed to reach AI provider from host";
-      if (reply.raw.headersSent) {
-        if (!reply.raw.writableEnded && !reply.raw.destroyed) {
-          reply.raw.write(`data: ${JSON.stringify({ type: "error", error: message })}\n\n`);
-          reply.raw.write("data: [DONE]\n\n");
-          reply.raw.end();
-        }
-        return;
+      if (!reply.raw.writableEnded && !reply.raw.destroyed) {
+        reply.raw.write(`data: ${JSON.stringify({ type: "error", error: message })}\n\n`);
+        reply.raw.write("data: [DONE]\n\n");
+        reply.raw.end();
       }
-      return reply.code(502).send({ error: message });
     } finally {
+      if (keepalive) clearInterval(keepalive);
       reply.raw.off("close", onClientClose);
     }
   };
@@ -732,5 +768,141 @@ export function registerAIProxyRoutes(app: FastifyInstance): void {
     } finally {
       clearTimeout(timer);
     }
+  });
+
+  // WebSocket AI streaming transport. Reverse proxies (e.g. Nginx Proxy
+  // Manager) pass WebSocket frames through untouched, so this endpoint streams
+  // tokens reliably even when SSE would be buffered. Auth is resolved from the
+  // upgrade request (cookie / bearer / ?token=) or, failing that, from the
+  // token carried on the first `start` frame (keeps tokens out of access logs).
+  app.get("/api/ai/ws", { websocket: true }, (socket: WebSocket, req) => {
+    const query = (req.query ?? {}) as { token?: string };
+    const cookieToken =
+      (req.cookies?.ps_session as string | undefined) ??
+      (req.headers.cookie ?? "")
+        .split(";")
+        .map((c) => c.trim())
+        .find((c) => c.startsWith("ps_session="))
+        ?.slice("ps_session=".length) ??
+      null;
+    const initialToken = query.token ?? bearerToken(req) ?? cookieToken;
+    let user = initialToken ? userFromToken(app.db, initialToken) : null;
+
+    let abortController: AbortController | null = null;
+    let pingTimer: ReturnType<typeof setInterval> | undefined;
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const closeSocket = (code: number, reason?: string) => {
+      try {
+        socket.close(code, reason);
+      } catch {
+        /* ignore */
+      }
+    };
+    const stopTimers = () => {
+      if (pingTimer) {
+        clearInterval(pingTimer);
+        pingTimer = undefined;
+      }
+      if (graceTimer) {
+        clearTimeout(graceTimer);
+        graceTimer = undefined;
+      }
+    };
+
+    const startStream = (body: AIProxyChatBody) => {
+      abortController?.abort();
+      abortController = new AbortController();
+      const signal = abortController.signal;
+
+      if (!pingTimer) {
+        pingTimer = setInterval(() => {
+          if (socket.readyState === WebSocket.OPEN) {
+            try {
+              socket.ping();
+            } catch {
+              /* ignore */
+            }
+          }
+        }, 20_000);
+      }
+
+      void (async () => {
+        try {
+          await streamUpstreamAI(body, signal, (ev) => {
+            if (signal.aborted || socket.readyState !== WebSocket.OPEN) return;
+            try {
+              socket.send(JSON.stringify(ev));
+            } catch {
+              /* ignore */
+            }
+          });
+        } catch (err) {
+          if (!signal.aborted && socket.readyState === WebSocket.OPEN) {
+            try {
+              socket.send(
+                JSON.stringify({
+                  type: "error",
+                  error: err instanceof Error ? err.message : "WS AI proxy failed",
+                }),
+              );
+            } catch {
+              /* ignore */
+            }
+          }
+        } finally {
+          if (!signal.aborted && socket.readyState === WebSocket.OPEN) {
+            closeSocket(1000);
+          }
+        }
+      })();
+    };
+
+    socket.on("message", (data: WebSocket.RawData) => {
+      let msg: { type?: string; token?: string; payload?: AIProxyChatBody };
+      try {
+        msg = JSON.parse(String(data)) as typeof msg;
+      } catch {
+        return;
+      }
+
+      if (msg?.type === "abort") {
+        abortController?.abort();
+        return;
+      }
+
+      if (msg?.type === "start") {
+        // Authenticate via the start frame if the upgrade itself was
+        // unauthenticated (browser WebSocket cannot set Authorization headers).
+        if (!user && msg.token) {
+          user = userFromToken(app.db, msg.token);
+        }
+        if (!user) {
+          closeSocket(4401, "unauthorized");
+          return;
+        }
+        if (graceTimer) {
+          clearTimeout(graceTimer);
+          graceTimer = undefined;
+        }
+        if (!msg.payload) {
+          closeSocket(4008, "missing payload");
+          return;
+        }
+        startStream(msg.payload);
+      }
+    });
+
+    // If the upgrade was unauthenticated and no start frame arrives, close soon.
+    if (!user) {
+      graceTimer = setTimeout(() => closeSocket(4401, "unauthorized"), 15_000);
+    }
+
+    const cleanup = () => {
+      abortController?.abort();
+      stopTimers();
+    };
+    socket.on("close", cleanup);
+    socket.on("error", cleanup);
   });
 }

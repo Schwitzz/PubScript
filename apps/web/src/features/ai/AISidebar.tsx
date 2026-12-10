@@ -38,6 +38,7 @@ import {
   parseSurfaceSuggestionBlocks,
   type AutoEntityTarget,
 } from "./auto-entity.js";
+import { shouldPreferHostProxy } from "./host-routing.js";
 
 type SidebarTab = "chat" | "suggestions" | "notes";
 
@@ -390,31 +391,6 @@ function buildLineBasedFallback(opts: {
     .join("\n\n");
 
   return { replyText, suggestions, thinkingText };
-}
-
-function isLocalHostname(host: string): boolean {
-  const h = host.trim().toLowerCase();
-  return !h || h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
-}
-
-function shouldPreferHostProxy(baseUrl: string): boolean {
-  if (typeof window === "undefined") return false;
-  const pageHost = window.location.hostname;
-  if (isLocalHostname(pageHost)) {
-    return false;
-  }
-  try {
-    const parsed = new URL(baseUrl);
-    if (isLocalHostname(parsed.hostname)) {
-      return true;
-    }
-    if (window.location.protocol === "https:" && parsed.protocol === "http:") {
-      return true;
-    }
-  } catch {
-    /* ignore invalid url */
-  }
-  return false;
 }
 
 function formatStreamingReplyPreview(raw: string): {
@@ -1049,6 +1025,54 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
           ...messagesWithContext,
         ];
 
+        const streamPayload = {
+          kind: activeProvider.kind,
+          baseUrl: activeProvider.baseUrl,
+          apiKey: activeProvider.apiKey,
+          model: activeModel,
+          messages: requestMessages,
+          temperature: activeAgent.temperature,
+          maxTokens: activeAgent.maxTokens,
+          stream: true,
+          ...(thinkingCfg ? { thinking: thinkingCfg } : {}),
+        };
+
+        const handleProxyEvent = (
+          ev: {
+            type?: string;
+            status?: string;
+            reasoning?: string;
+            text?: string;
+            usage?: CompletionUsage;
+            error?: string;
+          },
+          thinkParser: ThinkTagParser,
+        ) => {
+          if (ev.type === "status") {
+            if (ev.status === "connecting") {
+              setStreamingPhase("connecting");
+              setThinkingStage(`Connecting to ${activeProvider.name} (${activeModel}) via host…`);
+            } else if (ev.status === "thinking") {
+              setStreamingPhase("thinking");
+              setThinkingStage(`${activeAgent.name} (${activeModel}) is thinking…`);
+            } else if (ev.status === "streaming") {
+              setStreamingPhase("streaming");
+              setThinkingStage(`${activeAgent.name} (${activeModel}) is streaming response…`);
+            }
+          } else if (ev.type === "reasoning" && ev.reasoning) {
+            pushReasoningDelta(ev.reasoning);
+          } else if (ev.type === "text" && ev.text) {
+            for (const seg of thinkParser.push(ev.text)) {
+              if (seg.kind === "reasoning") pushReasoningDelta(seg.value);
+              else pushTextDelta(seg.value);
+            }
+          } else if (ev.type === "done" && ev.usage) {
+            providerUsage = ev.usage;
+          } else if (ev.type === "error") {
+            throw new Error(ev.error || "Host AI proxy stream failed");
+          }
+        };
+
         const runHostStreamProxy = async () => {
           const authToken =
             typeof localStorage !== "undefined"
@@ -1058,24 +1082,13 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
             "Content-Type": "application/json",
             ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
           };
-          const payload = {
-            kind: activeProvider.kind,
-            baseUrl: activeProvider.baseUrl,
-            apiKey: activeProvider.apiKey,
-            model: activeModel,
-            messages: requestMessages,
-            temperature: activeAgent.temperature,
-            maxTokens: activeAgent.maxTokens,
-            stream: true,
-            ...(thinkingCfg ? { thinking: thinkingCfg } : {}),
-          };
 
           let proxyRes = await fetch("/api/ai/chat/stream", {
             method: "POST",
             credentials: "include",
             headers,
             signal: abortController.signal,
-            body: JSON.stringify(payload),
+            body: JSON.stringify(streamPayload),
           });
 
           if (proxyRes.status === 404) {
@@ -1085,7 +1098,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
               credentials: "include",
               headers,
               signal: abortController.signal,
-              body: JSON.stringify({ ...payload, stream: false }),
+              body: JSON.stringify({ ...streamPayload, stream: false }),
             });
           }
 
@@ -1110,29 +1123,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
                 error?: string;
               }>(rawEv);
               if (!ev) continue;
-              if (ev.type === "status") {
-                if (ev.status === "connecting") {
-                  setStreamingPhase("connecting");
-                  setThinkingStage(`Connecting to ${activeProvider.name} (${activeModel}) via host…`);
-                } else if (ev.status === "thinking") {
-                  setStreamingPhase("thinking");
-                  setThinkingStage(`${activeAgent.name} (${activeModel}) is thinking…`);
-                } else if (ev.status === "streaming") {
-                  setStreamingPhase("streaming");
-                  setThinkingStage(`${activeAgent.name} (${activeModel}) is streaming response…`);
-                }
-              } else if (ev.type === "reasoning" && ev.reasoning) {
-                pushReasoningDelta(ev.reasoning);
-              } else if (ev.type === "text" && ev.text) {
-                for (const seg of proxyThinkParser.push(ev.text)) {
-                  if (seg.kind === "reasoning") pushReasoningDelta(seg.value);
-                  else pushTextDelta(seg.value);
-                }
-              } else if (ev.type === "done" && ev.usage) {
-                providerUsage = ev.usage;
-              } else if (ev.type === "error") {
-                throw new Error(ev.error || "Host AI proxy stream failed");
-              }
+              handleProxyEvent(ev, proxyThinkParser);
             }
             for (const seg of proxyThinkParser.flush()) {
               if (seg.kind === "reasoning") pushReasoningDelta(seg.value);
@@ -1147,6 +1138,187 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
           };
           if (proxyJson.reasoning) pushReasoningDelta(proxyJson.reasoning);
           if (proxyJson.text) pushTextDelta(proxyJson.text);
+        };
+
+        const runHostWebSocketStream = async () => {
+          if (abortController.signal.aborted) {
+            const err = new Error("Generation stopped");
+            err.name = "AbortError";
+            throw err;
+          }
+          if (typeof window === "undefined" || typeof WebSocket === "undefined") {
+            const err = new Error("WebSocket transport unavailable");
+            (err as Error & { allowSseFallback?: boolean }).allowSseFallback = true;
+            throw err;
+          }
+          const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
+          const authToken =
+            typeof localStorage !== "undefined"
+              ? localStorage.getItem("pubscript.auth.token")
+              : null;
+
+          await new Promise<void>((resolve, reject) => {
+            const ws = new WebSocket(`${wsProto}//${window.location.host}/api/ai/ws`);
+            const proxyThinkParser = new ThinkTagParser();
+            let settled = false;
+            let receivedServerEvent = false;
+            let connectTimer: ReturnType<typeof setTimeout> | undefined;
+
+            const makeFallbackError = (message: string) => {
+              const err = new Error(message) as Error & { allowSseFallback?: boolean };
+              err.allowSseFallback = !receivedServerEvent && !receivedAnyChunk;
+              return err;
+            };
+
+            const cleanup = () => {
+              if (connectTimer !== undefined) clearTimeout(connectTimer);
+              abortController.signal.removeEventListener("abort", onAbort);
+              ws.onopen = null;
+              ws.onmessage = null;
+              ws.onerror = null;
+              ws.onclose = null;
+            };
+            const settle = (fn: () => void) => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              fn();
+            };
+            const onAbort = () => {
+              if (ws.readyState === WebSocket.OPEN) {
+                try {
+                  ws.send(JSON.stringify({ type: "abort" }));
+                } catch {
+                  /* ignore */
+                }
+              }
+              settle(() => {
+                try {
+                  ws.close();
+                } catch {
+                  /* ignore */
+                }
+                const err = new Error("Generation stopped");
+                err.name = "AbortError";
+                reject(err);
+              });
+            };
+
+            connectTimer = setTimeout(() => {
+              settle(() => {
+                try {
+                  ws.close();
+                } catch {
+                  /* ignore */
+                }
+                reject(makeFallbackError("WebSocket connection timed out"));
+              });
+            }, 4000);
+
+            ws.onopen = () => {
+              if (settled) return;
+              if (connectTimer !== undefined) {
+                clearTimeout(connectTimer);
+                connectTimer = undefined;
+              }
+              try {
+                ws.send(
+                  JSON.stringify({
+                    type: "start",
+                    ...(authToken ? { token: authToken } : {}),
+                    payload: streamPayload,
+                  }),
+                );
+              } catch {
+                settle(() => {
+                  try {
+                    ws.close();
+                  } catch {
+                    /* ignore */
+                  }
+                  reject(makeFallbackError("WebSocket send failed"));
+                });
+              }
+            };
+
+            ws.onmessage = (messageEvent) => {
+              let ev: {
+                type?: string;
+                status?: string;
+                reasoning?: string;
+                text?: string;
+                usage?: CompletionUsage;
+                error?: string;
+              };
+              try {
+                ev = JSON.parse(String(messageEvent.data)) as typeof ev;
+              } catch {
+                return;
+              }
+              receivedServerEvent = true;
+              try {
+                handleProxyEvent(ev, proxyThinkParser);
+              } catch (err) {
+                settle(() => {
+                  try {
+                    ws.close();
+                  } catch {
+                    /* ignore */
+                  }
+                  reject(err instanceof Error ? err : new Error(String(err)));
+                });
+                return;
+              }
+              if (ev.type === "done") {
+                for (const seg of proxyThinkParser.flush()) {
+                  if (seg.kind === "reasoning") pushReasoningDelta(seg.value);
+                  else pushTextDelta(seg.value);
+                }
+                settle(() => {
+                  try {
+                    ws.close();
+                  } catch {
+                    /* ignore */
+                  }
+                  resolve();
+                });
+              }
+            };
+
+            ws.onerror = () => {
+              settle(() => reject(makeFallbackError("WebSocket connection failed")));
+            };
+
+            ws.onclose = (closeEv) => {
+              if (closeEv?.code === 4401) {
+                settle(() => reject(new Error("AI proxy returned 401")));
+                return;
+              }
+              settle(() => reject(makeFallbackError("WebSocket closed unexpectedly")));
+            };
+
+            abortController.signal.addEventListener("abort", onAbort, { once: true });
+          });
+        };
+
+        const runHostStreamWithWsFallback = async () => {
+          try {
+            await runHostWebSocketStream();
+          } catch (wsErr) {
+            const allowFallback =
+              wsErr instanceof Error &&
+              (wsErr as Error & { allowSseFallback?: boolean }).allowSseFallback === true;
+            if (
+              !allowFallback ||
+              abortController.signal.aborted ||
+              (wsErr instanceof Error && wsErr.name === "AbortError") ||
+              receivedAnyChunk
+            ) {
+              throw wsErr;
+            }
+            // WebSocket transport unavailable before receiving any server event — fall back to SSE.
+            await runHostStreamProxy();
+          }
         };
 
         const runDirectStream = async () => {
@@ -1220,7 +1392,8 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
 
         requestSentTime = performance.now();
         if (shouldPreferHostProxy(activeProvider.baseUrl)) {
-          await runHostStreamProxy();
+          setThinkingStage(`Connecting to ${activeProvider.name} (${activeModel}) via host…`);
+          await runHostStreamWithWsFallback();
         } else {
           try {
             await runDirectStream();
@@ -1232,12 +1405,13 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
             ) {
               throw directErr;
             }
-            // Fallback to Host Server Streaming Proxy (/api/ai/chat/stream) so providers
-            // running on the Host Machine (e.g. Ollama/llama.cpp on localhost) work from
-            // remote browsers and CORS-restricted origins with full streaming.
-            setThinkingStage(`Direct connection unavailable — streaming via host server…`);
+            // Fall back to the Host Server Streaming Proxy so providers running
+            // on the Host Machine (e.g. Ollama/llama.cpp on localhost/LAN) work
+            // from remote browsers and CORS-restricted origins with full
+            // streaming. WebSocket is tried first, then SSE.
+            setThinkingStage(`Streaming via host server…`);
             requestSentTime = performance.now();
-            await runHostStreamProxy();
+            await runHostStreamWithWsFallback();
           }
         }
 
