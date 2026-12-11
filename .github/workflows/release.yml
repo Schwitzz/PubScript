@@ -131,11 +131,21 @@ jobs:
             echo "Created release id=${RELEASE_ID} for tag ${TAG_NAME}"
           fi
 
-          # Upload the .deb asset
+          # Upload the .deb asset. GitHub hosts asset uploads on uploads.github.com
+          # (exposed as the release object's upload_url); Gitea serves them from the
+          # API host, so fall back to the API path when upload_url is absent.
+          UPLOAD_URL="$(node -e "
+            const rel = JSON.parse(require('node:fs').readFileSync('/tmp/rel.json','utf8'));
+            const u = rel.upload_url || '';
+            console.log(u ? u.replace(/\{.*$/, '') + '?name=' + process.env.DEB_NAME : '');
+          ")"
+          if [ -z "$UPLOAD_URL" ]; then
+            UPLOAD_URL="${BASE}/releases/${RELEASE_ID}/assets?name=${DEB_NAME}"
+          fi
           UPLOAD_HTTP="$(curl -s -o /tmp/asset.json -w "%{http_code}" -X POST \
             -H "$AUTH" \
             -F "attachment=@${DEB_PATH}" \
-            "${BASE}/releases/${RELEASE_ID}/assets?name=${DEB_NAME}")"
+            "$UPLOAD_URL")"
           if [ "$UPLOAD_HTTP" != "201" ]; then
             echo "Failed to upload asset (HTTP ${UPLOAD_HTTP}):"
             cat /tmp/asset.json
