@@ -56,9 +56,17 @@ PubScript's AI is built around a single methodology: **the author decides, the A
 
 Behind every suggestion sits PubScript's **internal craft RAG**: a curated, built-in library of 45+ open writing-craft resources — Brandon Sanderson's BYU lecture series, promise-progress-payoff plot theory, dialogue and POV guides — retrieved **locally with BM25** (no embedding model, no cloud round-trip) against your query and boosted by the active agent's role. Ask the Editor about filter words or showing-vs-telling and it answers from verified craft knowledge, not vibes — and your questions never leave the machine to find the answer.
 
+<p align="center">
+  <img src="docs/screenshots/ai-craft-rag.png" alt="PubScript Editor agent answering a craft question about filter words and showing-vs-telling, with text-anchored suggestions highlighted in the manuscript and Craft Resources cards retrieved by the local RAG" width="900">
+</p>
+
 ### 👁️ Vision — show your AI who your characters are
 
 Attach, paste, or drop reference images straight into the AI sidebar — character sketches, mood boards, location photos — and **guide your writing journey with visual instruction**: have the AI describe a character from a sketch, ground a scene in a real place, or translate a mood board into prose in your voice. Images are resized and compressed client-side so payloads stay compact, with a per-provider vision toggle and native **mmproj** support for local llama.cpp models — your reference art stays as local as your draft.
+
+<p align="center">
+  <img src="docs/screenshots/ai-vision.png" alt="PubScript AI sidebar with an attached reference photo of a cat; the Editor agent describes the character from the image — appearance, markings, and pale blue eyes" width="900">
+</p>
 
 <p align="center">
   <img src="docs/screenshots/ai-sidebar.png" alt="PubScript AI sidebar docked beside the manuscript, with Editor agent role, provider and model selectors, and Chat / Suggestions / Notes tabs" width="900">
