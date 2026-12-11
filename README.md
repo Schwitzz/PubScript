@@ -52,6 +52,14 @@ PubScript's AI is built around a single methodology: **the author decides, the A
 - **Local-first, cloud-optional.** First-class support for **Ollama**, **llama.cpp**, **LM Studio**, and any OpenAI-compatible endpoint — alongside **OpenAI**, **Anthropic**, **Google Gemini**, and **OpenRouter**. Your draft can stay on your hardware.
 - **Live telemetry, no surprises.** Context usage and throughput (`t/s`) are always visible; the sidebar is resizable and snaps to a comfortable default.
 
+### 📖 An editor that has read the craft
+
+Behind every suggestion sits PubScript's **internal craft RAG**: a curated, built-in library of 45+ open writing-craft resources — Brandon Sanderson's BYU lecture series, promise-progress-payoff plot theory, dialogue and POV guides — retrieved **locally with BM25** (no embedding model, no cloud round-trip) against your query and boosted by the active agent's role. Ask the Editor about filter words or showing-vs-telling and it answers from verified craft knowledge, not vibes — and your questions never leave the machine to find the answer.
+
+### 👁️ Vision — show your AI who your characters are
+
+Attach, paste, or drop reference images straight into the AI sidebar — character sketches, mood boards, location photos — and **guide your writing journey with visual instruction**: have the AI describe a character from a sketch, ground a scene in a real place, or translate a mood board into prose in your voice. Images are resized and compressed client-side so payloads stay compact, with a per-provider vision toggle and native **mmproj** support for local llama.cpp models — your reference art stays as local as your draft.
+
 <p align="center">
   <img src="docs/screenshots/ai-sidebar.png" alt="PubScript AI sidebar docked beside the manuscript, with Editor agent role, provider and model selectors, and Chat / Suggestions / Notes tabs" width="900">
 </p>
