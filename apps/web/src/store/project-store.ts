@@ -27,7 +27,19 @@ import {
   type WorldItemKind,
 } from "@pubscript/core";
 import type { ImportedManuscript } from "@pubscript/exporters";
-import { cleanSuggestionNeedle, findFlexibleSpan } from "../features/ai/text-match.js";
+import {
+  cleanSuggestionNeedle,
+  findAnchoredSpan,
+} from "../features/ai/text-match.js";
+
+export interface PendingSuggestionPinInput {
+  id: string;
+  chapterId?: string | undefined;
+  originalText?: string | undefined;
+  lineNumber?: number | undefined;
+  prefixContext?: string | undefined;
+  suffixContext?: string | undefined;
+}
 import type { SurfaceSuggestion } from "../features/ai/auto-entity.js";
 import { storageLocal } from "@pubscript/core/local";
 import { createUlid } from "@pubscript/core";
@@ -92,6 +104,9 @@ interface ProjectStore {
   activeChapterId: string | null;
   highlightedLine: number | null;
   highlightedText: string | null;
+  highlightedChapterId: string | null;
+  highlightedSuggestionId: string | null;
+  pendingSuggestionPins: PendingSuggestionPinInput[];
   highlightSeq: number;
   docExternalRev: number;
   status: "idle" | "loading" | "ready";
@@ -115,8 +130,8 @@ interface ProjectStore {
   surfaceSuggestions: SurfaceSuggestion[];
 
   // --- actions ---
-  /** Load the project (seed a demo if empty) and select the first chapter. */
-  init: () => Promise<void>;
+  /** Load the project (seed a demo if empty) and restore the most recently viewed chapter. */
+  init: (opts?: { force?: boolean }) => Promise<void>;
   /** Refresh the project list and per-project stats. */
   loadProjects: () => Promise<void>;
   /** Open a project by id and load its chapters, entities, beats, and board. */
@@ -151,11 +166,26 @@ interface ProjectStore {
   setHighlightedLine: (line: number | null) => void;
   /** Highlight a specific verbatim text span on the writing surface (or null to clear). */
   setHighlightedText: (text: string | null) => void;
+  /** Atomically set highlighted text span, optional line hint, chapter scope, and suggestion id. */
+  setHighlightTarget: (
+    text: string | null,
+    line: number | null,
+    opts?: { chapterId?: string | null; suggestionId?: string | null },
+  ) => void;
+  /** Sync the active session's pending suggestions so WritingView can pin them live in ProseMirror. */
+  setPendingSuggestionPins: (pins: PendingSuggestionPinInput[]) => void;
+  /** Register WritingView's live ProseMirror pin applier so Accept uses tracked (from, to) ranges. */
+  registerLivePinApplier: (
+    applier: ((suggestionId: string, chapterId: string | undefined, newText: string) => boolean) | null,
+  ) => void;
   /** Apply a surgical text-anchored AI suggestion edit in the active chapter. */
   applyLineEdit: (opts: {
+    suggestionId?: string;
     chapterId?: string;
     lineNumber?: number;
     originalText?: string;
+    prefixContext?: string;
+    suffixContext?: string;
     newText: string;
   }) => Promise<boolean>;
   /** Restore a specific autosave revision for a chapter. */
@@ -198,6 +228,47 @@ interface ProjectStore {
   mergeSurfaceSuggestion: (suggestionId: string, targetId: string) => Promise<boolean>;
   denySurfaceSuggestion: (id: string) => void;
   moveSurfaceSuggestionToNotes: (id: string) => Promise<boolean>;
+}
+
+function activeChapterStorageKey(projectId: string): string {
+  return `pubscript.active-chapter.v1.${projectId}`;
+}
+
+function loadLastActiveChapter(projectId: string): string | null {
+  try {
+    return localStorage.getItem(activeChapterStorageKey(projectId));
+  } catch {
+    return null;
+  }
+}
+
+function saveLastActiveChapter(projectId: string | undefined, chapterId: string | null): void {
+  if (!projectId) return;
+  try {
+    if (chapterId) {
+      localStorage.setItem(activeChapterStorageKey(projectId), chapterId);
+    } else {
+      localStorage.removeItem(activeChapterStorageKey(projectId));
+    }
+  } catch {
+    /* ignore quota / privacy errors */
+  }
+}
+
+function resolveRestoredChapterId(
+  projectId: string,
+  chapters: Chapter[],
+  currentActiveId?: string | null,
+): string | null {
+  if (chapters.length === 0) return null;
+  if (currentActiveId && chapters.some((c) => c.id === currentActiveId)) {
+    return currentActiveId;
+  }
+  const saved = loadLastActiveChapter(projectId);
+  if (saved && chapters.some((c) => c.id === saved)) {
+    return saved;
+  }
+  return chapters[0]!.id;
 }
 
 function surfaceSuggestionsStorageKey(projectId: string): string {
@@ -250,6 +321,9 @@ function emptyEntity(kind: string, projectId: string): Entity {
 
 export const useProjectStore = create<ProjectStore>((set, get) => {
   let autosave: ReturnType<typeof createAutosave> | null = null;
+  let livePinApplier:
+    | ((suggestionId: string, chapterId: string | undefined, newText: string) => boolean)
+    | null = null;
   const REVISIONS_KEY_PREFIX = "pubscript.revisions.v1.";
   const MAX_REVISIONS_PER_CHAPTER = 25;
   let lastScheduledChapterId: string | null = null;
@@ -413,8 +487,8 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
     adapter: StorageAdapter;
     projects: ProjectMeta[];
   }> {
-    const { serverEnabled } = useSettings.getState();
-    if (serverEnabled) {
+    const { serverEnabled, keepFilesOnHost } = useSettings.getState();
+    if (serverEnabled && keepFilesOnHost) {
       try {
         const serverAdapter = createServerClient({
           baseUrl: "",
@@ -440,6 +514,9 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
     activeChapterId: null,
     highlightedLine: null,
     highlightedText: null,
+    highlightedChapterId: null,
+    highlightedSuggestionId: null,
+    pendingSuggestionPins: [],
     highlightSeq: 0,
     docExternalRev: 0,
     status: "idle",
@@ -454,7 +531,16 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
     boardLoaded: false,
     surfaceSuggestions: [],
 
-    init: async () => {
+    init: async (opts) => {
+      const existing = get();
+      if (
+        !opts?.force &&
+        existing.status === "ready" &&
+        existing.project &&
+        existing.adapter
+      ) {
+        return;
+      }
       set({ status: "loading", error: null });
       try {
         const resolved = await resolveHostOrLocalAdapter();
@@ -514,7 +600,12 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
           set({ autosave: status });
         });
 
-        const activeChapterId = chapters.length > 0 ? chapters[0]!.id : null;
+        const activeChapterId = resolveRestoredChapterId(
+          project.id,
+          chapters,
+          get().project?.id === project.id ? get().activeChapterId : null,
+        );
+        saveLastActiveChapter(project.id, activeChapterId);
         const projectStats = await computeAllProjectStats(adapter, projects);
         const revisionsByChapter = loadProjectRevisions(project.id, chapters);
 
@@ -567,7 +658,12 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
         books = [book];
       }
       const chapters = await adapter.listChapters(book.id);
-      const activeChapterId = chapters.length > 0 ? chapters[0]!.id : null;
+      const activeChapterId = resolveRestoredChapterId(
+        target.id,
+        chapters,
+        get().project?.id === target.id ? get().activeChapterId : null,
+      );
+      saveLastActiveChapter(target.id, activeChapterId);
       const projectStats = await computeAllProjectStats(adapter, projects);
       const revisionsByChapter = loadProjectRevisions(target.id, chapters);
       const surfaceSuggestions = loadSurfaceSuggestions(target.id);
@@ -821,6 +917,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
       if (autosave) {
         await autosave.flush();
       }
+      saveLastActiveChapter(get().project?.id, id);
       set({ activeChapterId: id });
     },
 
@@ -846,6 +943,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
         rev: 0,
       });
       const updatedChapters = await adapter.listChapters(bookId);
+      saveLastActiveChapter(project.id, id);
       set({
         activeBookId: bookId,
         chapters: updatedChapters,
@@ -883,6 +981,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
       const nextChapters = chapters.filter((c) => c.id !== id);
       const nextActive =
         activeChapterId === id ? (nextChapters[0]?.id ?? null) : activeChapterId;
+      saveLastActiveChapter(get().project?.id, nextActive);
       set({ chapters: nextChapters, activeChapterId: nextActive });
     },
 
@@ -1047,7 +1146,9 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
     setHighlightedLine: (line) => {
       set((state) => ({
         highlightedLine: line,
-        ...(line === null ? { highlightedText: null } : {}),
+        ...(line === null
+          ? { highlightedText: null, highlightedChapterId: null, highlightedSuggestionId: null }
+          : {}),
         highlightSeq: state.highlightSeq + 1,
       }));
     },
@@ -1055,12 +1156,59 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
     setHighlightedText: (text) => {
       set((state) => ({
         highlightedText: text && text.trim() ? text.trim() : null,
-        ...(text === null ? { highlightedLine: null } : {}),
+        ...(text === null
+          ? { highlightedLine: null, highlightedChapterId: null, highlightedSuggestionId: null }
+          : {}),
         highlightSeq: state.highlightSeq + 1,
       }));
     },
 
-    applyLineEdit: async ({ chapterId, lineNumber, originalText, newText }) => {
+    setHighlightTarget: (text, line, opts) => {
+      const clean = text && text.trim() ? text.trim() : null;
+      const validLine = typeof line === "number" && Number.isFinite(line) && line >= 1 ? line : null;
+      const chapterId =
+        opts && "chapterId" in opts ? (opts.chapterId ?? null) : clean || validLine ? get().activeChapterId : null;
+      const suggestionId = opts && "suggestionId" in opts ? (opts.suggestionId ?? null) : null;
+      set((state) => ({
+        highlightedText: clean,
+        highlightedLine: validLine,
+        highlightedChapterId: chapterId,
+        highlightedSuggestionId: suggestionId,
+        highlightSeq: state.highlightSeq + 1,
+      }));
+    },
+
+    setPendingSuggestionPins: (pins) => {
+      set({ pendingSuggestionPins: pins });
+    },
+
+    registerLivePinApplier: (applier) => {
+      livePinApplier = applier;
+    },
+
+    applyLineEdit: async ({
+      suggestionId,
+      chapterId,
+      lineNumber,
+      originalText,
+      prefixContext,
+      suffixContext,
+      newText,
+    }) => {
+      const replacement = newText.trim();
+      if (!replacement) return false;
+
+      // 0. If WritingView has a live ProseMirror-mapped pin for this suggestion on
+      //    the target chapter, apply the edit directly through that live range so
+      //    manual typing before/after/inside the span never breaks Accept!
+      if (suggestionId && livePinApplier) {
+        const appliedLive = livePinApplier(suggestionId, chapterId, replacement);
+        if (appliedLive) {
+          await get().saveChapterNow(chapterId);
+          return true;
+        }
+      }
+
       // Flush any pending debounced autosave first so a queued keystroke save
       // cannot overwrite the accepted AI edit after it persists.
       if (autosave) {
@@ -1102,17 +1250,16 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
       };
 
       const needle = cleanSuggestionNeedle(originalText ?? "");
-      const replacement = newText.trim();
-      if (!replacement) return false;
+      const anchors = { prefixContext, suffixContext };
 
       let matchedBlockIndex = -1;
 
-      if (needle) {
+      if (needle || prefixContext || suffixContext) {
         // 1. Try surgical in-node replacement inside a single inline text node so
         //    marks (bold/italic) and sibling nodes (mentions/footnotes) stay intact.
         const replaceInsideTextNode = (node: Record<string, unknown>): boolean => {
           if (typeof node.text === "string") {
-            const match = findFlexibleSpan(node.text, needle);
+            const match = findAnchoredSpan(node.text, needle, anchors);
             if (match) {
               node.text =
                 node.text.slice(0, match.index) +
@@ -1151,7 +1298,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
           for (const idx of candidateOrder) {
             const block = blocks[idx]!;
             const fullText = extractBlockText(block);
-            const match = findFlexibleSpan(fullText, needle);
+            const match = findAnchoredSpan(fullText, needle, anchors);
             if (match) {
               const updatedFullText =
                 fullText.slice(0, match.index) +

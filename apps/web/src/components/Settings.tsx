@@ -4,11 +4,15 @@ import {
   DEFAULT_AI_AGENTS,
   DEFAULT_TOOLBAR_ITEMS,
   TOOLBAR_CATALOG,
+  extractHostAISettings,
+  extractHostGeneralSettings,
   type Density,
   type IndentStyle,
   type ToolbarItemId,
   type AppSettings,
+  type UIPreset,
 } from "../store/settings.js";
+import { useProjectStore } from "../store/project-store.js";
 import { api } from "../api.js";
 import { DirectoryBrowserModal } from "./DirectoryBrowserModal.js";
 import {
@@ -62,6 +66,8 @@ export function Settings() {
   const s = useSettings();
   const set = useSettings((st) => st.set);
   const setTheme = useSettings((st) => st.setTheme);
+  const setUIPreset = useSettings((st) => st.setUIPreset);
+  const applyHostSettingsSnapshot = useSettings((st) => st.applyHostSettingsSnapshot);
   const updateProvider = useSettings((st) => st.updateProvider);
   const addProvider = useSettings((st) => st.addProvider);
   const deleteProvider = useSettings((st) => st.deleteProvider);
@@ -92,6 +98,87 @@ export function Settings() {
   const [activeRunningPort, setActiveRunningPort] = useState<number | null>(null);
   const [activeRunningWebPort, setActiveRunningWebPort] = useState<number | null>(null);
   const [savingServerCfg, setSavingServerCfg] = useState<boolean>(false);
+  const [syncingHost, setSyncingHost] = useState<boolean>(false);
+  const [hostSettingsUpdatedAt, setHostSettingsUpdatedAt] = useState<string | null>(null);
+
+  const handlePushHostSettings = async (overrideShare?: boolean) => {
+    setSyncingHost(true);
+    try {
+      const st = useSettings.getState();
+      const share = overrideShare ?? st.shareHostSettingsToClients;
+      const res = await api.saveHostSettings(
+        {
+          shareWithClients: share,
+          general: extractHostGeneralSettings(st),
+          ai: extractHostAISettings(st),
+        },
+        st.serverPort,
+      );
+      if (res.online) {
+        setHostSettingsUpdatedAt(res.updatedAt);
+        toast.success("Published current settings to host server");
+      } else {
+        toast.warning("Host server is offline — could not publish settings");
+      }
+    } finally {
+      setSyncingHost(false);
+    }
+  };
+
+  const handlePullHostSettings = async (opts: { general: boolean; ai: boolean }) => {
+    setSyncingHost(true);
+    try {
+      const st = useSettings.getState();
+      const res = await api.getHostSettings(st.serverPort);
+      if (!res.online) {
+        toast.warning("Host server is offline — could not fetch host settings");
+        return;
+      }
+      if (!res.shareWithClients) {
+        toast.info("Host is not sharing settings with clients (enable 'Pass host settings to clients' on host)");
+        return;
+      }
+      setHostSettingsUpdatedAt(res.updatedAt);
+      const applied = applyHostSettingsSnapshot({
+        general: res.general,
+        ai: res.ai,
+        applyGeneral: opts.general,
+        applyAI: opts.ai,
+      });
+      if (applied) {
+        toast.success(
+          opts.general && opts.ai
+            ? "Synced general & AI settings from host"
+            : opts.ai
+              ? "Synced AI provider & model settings from host"
+              : "Synced general settings from host",
+        );
+      } else {
+        toast.info("No published settings found on host yet — push from host first");
+      }
+    } finally {
+      setSyncingHost(false);
+    }
+  };
+
+  const handleToggleKeepFilesOnHost = async (enabled: boolean) => {
+    set({ keepFilesOnHost: enabled });
+    await useProjectStore.getState().init({ force: true });
+    toast.success(
+      enabled
+        ? "Switched workspace storage to Host Server"
+        : "Switched workspace storage to Local Browser",
+    );
+  };
+
+  const handleToggleKeepHostAI = async (enabled: boolean) => {
+    set({ keepHostAISettings: enabled });
+    if (enabled) {
+      await handlePullHostSettings({ general: false, ai: true });
+    } else {
+      toast.info("AI Assistant now uses local client provider settings");
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -358,7 +445,67 @@ export function Settings() {
           borderBottom: "1px solid var(--ps-border)",
         }}
       >
-        <h2 style={{ margin: "0 0 12px 0" }}>Settings</h2>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 10,
+            marginBottom: 12,
+          }}
+        >
+          <h2 style={{ margin: 0 }}>Settings</h2>
+          <div
+            role="group"
+            aria-label="Interface Complexity Preset"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              padding: 3,
+              borderRadius: 10,
+              border: "1px solid var(--ps-border)",
+              background: "var(--ps-surface)",
+            }}
+          >
+            {(
+              [
+                { id: "simple", label: "Simple", desc: "Minimal distraction-free controls" },
+                { id: "standard", label: "Standard", desc: "Balanced writing studio" },
+                { id: "advanced", label: "Advanced", desc: "All power-user & host controls" },
+              ] as Array<{ id: UIPreset; label: string; desc: string }>
+            ).map((preset) => {
+              const active = s.uiPreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  title={preset.desc}
+                  aria-pressed={active}
+                  onClick={() => {
+                    setUIPreset(preset.id);
+                    toast.info(`Switched UI view to ${preset.label} preset`);
+                  }}
+                  style={{
+                    padding: "5px 12px",
+                    borderRadius: 7,
+                    border: "none",
+                    background: active
+                      ? "color-mix(in srgb, var(--ps-accent) 22%, var(--ps-surface-2))"
+                      : "transparent",
+                    color: active ? "var(--ps-accent)" : "var(--ps-text-muted)",
+                    fontWeight: active ? 600 : 500,
+                    fontSize: 12.5,
+                    cursor: "pointer",
+                  }}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
         <div
           role="tablist"
           aria-label="Settings Categories"
@@ -483,7 +630,9 @@ export function Settings() {
             </div>
           </div>
 
-          {/* ACCENT COLOR PICKER */}
+          {/* ACCENT & TEXT COLOR PICKERS (Standard & Advanced presets) */}
+          {s.uiPreset !== "simple" && (
+            <>
           <div className="ps-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
               <div>
@@ -627,6 +776,8 @@ export function Settings() {
               })}
             </div>
           </div>
+            </>
+          )}
 
           <div className="ps-settings-row">
             <div>
@@ -697,6 +848,7 @@ export function Settings() {
             />
           </div>
 
+          {s.uiPreset !== "simple" && (
           <div className="ps-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 12 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
               <div>
@@ -761,6 +913,7 @@ export function Settings() {
               })}
             </div>
           </div>
+          )}
 
           <div className="ps-settings-row">
             <div>
@@ -895,6 +1048,50 @@ export function Settings() {
           <p className="ps-settings-desc" style={{ marginBottom: 12 }}>
             Connect local servers (Ollama, llama.cpp, LM Studio) or cloud APIs (OpenAI, Anthropic, Gemini, OpenRouter).
           </p>
+
+          <div
+            className="ps-settings-row"
+            style={{
+              marginBottom: 14,
+              padding: "10px 14px",
+              borderRadius: 10,
+              border: "1px solid var(--ps-border)",
+              background: "var(--ps-surface)",
+            }}
+          >
+            <div>
+              <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span>Keep Host AI Settings</span>
+                <Badge variant={s.keepHostAISettings ? "accent" : "neutral"}>
+                  {s.keepHostAISettings ? "Host Synced" : "Client Local"}
+                </Badge>
+              </div>
+              <div className="ps-settings-desc">
+                Inherit AI provider API keys, server URLs, default model, and agent configs from the PubScript host automatically.
+              </div>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={s.keepHostAISettings}
+                  disabled={syncingHost}
+                  onChange={(e) => void handleToggleKeepHostAI(e.target.checked)}
+                />
+                <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+                  {s.keepHostAISettings ? "On" : "Off"}
+                </span>
+              </label>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={syncingHost}
+                onClick={() => void handlePullHostSettings({ general: false, ai: true })}
+              >
+                Pull AI from Host
+              </Button>
+            </div>
+          </div>
 
           <div className="ps-ai-settings-card">
             <div className="ps-ai-settings-card-head">
@@ -1502,6 +1699,131 @@ export function Settings() {
             </label>
           </div>
 
+          <div className="ps-settings-row">
+            <div>
+              <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span>Keep Files on Host</span>
+                <Badge variant={s.keepFilesOnHost && s.serverEnabled ? "success" : "neutral"}>
+                  {s.keepFilesOnHost && s.serverEnabled ? "Host Storage" : "Local Browser Storage"}
+                </Badge>
+              </div>
+              <div className="ps-settings-desc">
+                Store projects, chapters, entities, and revisions on the PubScript host server. Turn off to keep manuscripts solely in this browser&apos;s local storage.
+              </div>
+            </div>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={s.keepFilesOnHost}
+                disabled={!s.serverEnabled}
+                onChange={(e) => void handleToggleKeepFilesOnHost(e.target.checked)}
+              />
+              <span style={{ fontSize: 13, fontWeight: 600 }}>
+                {s.keepFilesOnHost ? "Host Files" : "Local Only"}
+              </span>
+            </label>
+          </div>
+
+          <div className="ps-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+              <div>
+                <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span>Host Settings Sync</span>
+                  {hostSettingsUpdatedAt && (
+                    <Badge variant="neutral">
+                      {`Updated ${new Date(hostSettingsUpdatedAt).toLocaleTimeString()}`}
+                    </Badge>
+                  )}
+                </div>
+                <div className="ps-settings-desc">
+                  Share this host&apos;s settings with remote/mobile clients, or pull the host&apos;s theme, writing, and AI settings onto this client.
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={syncingHost || !s.serverEnabled}
+                  onClick={() => void handlePushHostSettings()}
+                >
+                  Push Settings to Host
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={syncingHost || !s.serverEnabled}
+                  onClick={() => void handlePullHostSettings({ general: true, ai: true })}
+                >
+                  Pull All from Host
+                </Button>
+              </div>
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingTop: 4 }}>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13 }}>
+                <input
+                  type="checkbox"
+                  checked={s.shareHostSettingsToClients}
+                  disabled={syncingHost}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    set({ shareHostSettingsToClients: checked });
+                    void handlePushHostSettings(checked);
+                  }}
+                />
+                <span>
+                  <strong>Pass host settings to clients</strong> — allow connected clients to pull settings published from this host
+                </span>
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13 }}>
+                <input
+                  type="checkbox"
+                  checked={s.syncHostSettingsOnClient}
+                  disabled={syncingHost}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    set({ syncHostSettingsOnClient: checked });
+                    if (checked) {
+                      void handlePullHostSettings({ general: true, ai: false });
+                    }
+                  }}
+                />
+                <span>
+                  <strong>Auto-sync general settings from host</strong> — inherit theme, writing defaults, and UI preset on startup
+                </span>
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13 }}>
+                <input
+                  type="checkbox"
+                  checked={s.keepHostAISettings}
+                  disabled={syncingHost}
+                  onChange={(e) => void handleToggleKeepHostAI(e.target.checked)}
+                />
+                <span>
+                  <strong>Keep host settings on AI Assistant</strong> — sync API keys, provider URLs, default model, and agents from host
+                </span>
+              </label>
+            </div>
+          </div>
+
+          {s.uiPreset !== "advanced" ? (
+            <div className="ps-settings-row">
+              <div>
+                <div className="ps-settings-label">Advanced Network &amp; Startup Settings</div>
+                <div className="ps-settings-desc">
+                  Bind Host IP, Allowed Hosts / Reverse Proxy domains, Web &amp; API ports, and system autostart are hidden in{" "}
+                  <strong style={{ textTransform: "capitalize" }}>{s.uiPreset}</strong> view.
+                </div>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setUIPreset("advanced")}
+              >
+                Switch to Advanced View
+              </Button>
+            </div>
+          ) : (
+            <>
           <div className="ps-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
               <div>
@@ -1690,6 +2012,8 @@ export function Settings() {
               </span>
             </label>
           </div>
+            </>
+          )}
 
           <div className="ps-settings-row">
             <div>

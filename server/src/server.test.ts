@@ -387,3 +387,75 @@ describe("AI WebSocket streaming proxy", () => {
     }
   });
 });
+
+describe("Host settings sync & host file import (Issue #14)", () => {
+  it("persists and returns host-shared general/AI settings and reads importable host files", async () => {
+    const app = await buildApp();
+    const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const tempDir = mkdtempSync(join(tmpdir(), "pubscript-import-test-"));
+    const sampleFile = join(tempDir, "draft.md");
+    writeFileSync(sampleFile, "# Chapter 1\n\nIt was a dark and stormy night.\n", "utf8");
+
+    try {
+      const bootRes = await app.inject({ method: "POST", url: "/api/auth/bootstrap-admin" });
+      const { token } = bootRes.json() as { token: string };
+      const auth = { authorization: `Bearer ${token}` };
+
+      const saveRes = await app.inject({
+        method: "POST",
+        url: "/api/system/host-settings",
+        headers: auth,
+        payload: {
+          shareWithClients: true,
+          general: { theme: "parchment", uiPreset: "standard" },
+          ai: { activeProviderId: "ollama", activeModel: "qwen4:35b" },
+        },
+      });
+      expect(saveRes.statusCode).toBe(200);
+      expect(saveRes.json().ok).toBe(true);
+
+      const getRes = await app.inject({
+        method: "GET",
+        url: "/api/system/host-settings",
+        headers: auth,
+      });
+      expect(getRes.statusCode).toBe(200);
+      const body = getRes.json() as {
+        shareWithClients: boolean;
+        general: { theme: string };
+        ai: { activeModel: string };
+      };
+      expect(body.shareWithClients).toBe(true);
+      expect(body.general.theme).toBe("parchment");
+      expect(body.ai.activeModel).toBe("qwen4:35b");
+
+      const listRes = await app.inject({
+        method: "GET",
+        url: `/api/system/list-files?path=${encodeURIComponent(tempDir)}`,
+        headers: auth,
+      });
+      expect(listRes.statusCode).toBe(200);
+      const listed = listRes.json() as { files: Array<{ name: string; path: string }> };
+      expect(listed.files.some((f) => f.name === "draft.md")).toBe(true);
+
+      const readRes = await app.inject({
+        method: "POST",
+        url: "/api/system/read-import-file",
+        headers: auth,
+        payload: { path: sampleFile },
+      });
+      expect(readRes.statusCode).toBe(200);
+      const fileData = readRes.json() as { ok: boolean; fileName: string; base64Data: string };
+      expect(fileData.ok).toBe(true);
+      expect(fileData.fileName).toBe("draft.md");
+      expect(Buffer.from(fileData.base64Data, "base64").toString("utf8")).toContain(
+        "dark and stormy night",
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+      await app.close();
+    }
+  });
+});

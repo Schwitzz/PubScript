@@ -10,6 +10,14 @@ import {
   type Editor,
   SCENE_BREAK,
   FOOTNOTE,
+  setSuggestionPins,
+  setActiveSuggestionPin,
+  clearSuggestionPins,
+  getSuggestionPin,
+  getAllSuggestionPins,
+  extractBlockTextWithPositions,
+  matchSpanToDocRange,
+  type PinnedSuggestionRange,
 } from "@pubscript/editor";
 import type { DocumentRef, AutosaveState } from "@pubscript/core";
 import { Modal, Input, Button, toast } from "@pubscript/ui";
@@ -23,7 +31,7 @@ import {
 } from "../store/settings.js";
 import { ContextRail } from "../features/entities/ContextRail.js";
 import { MentionPopover } from "../features/entities/MentionPopover.js";
-import { cleanSuggestionNeedle, findFlexibleSpan } from "../features/ai/text-match.js";
+import { cleanSuggestionNeedle, findAnchoredSpan } from "../features/ai/text-match.js";
 import { CheckPanel } from "./CheckPanel.js";
 import { useCheckService } from "../hooks/useCheckService.js";
 
@@ -193,6 +201,10 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
   const entities = useProjectStore((s) => s.entities);
   const highlightedLine = useProjectStore((s) => s.highlightedLine);
   const highlightedText = useProjectStore((s) => s.highlightedText);
+  const highlightedChapterId = useProjectStore((s) => s.highlightedChapterId);
+  const highlightedSuggestionId = useProjectStore((s) => s.highlightedSuggestionId);
+  const pendingSuggestionPins = useProjectStore((s) => s.pendingSuggestionPins);
+  const registerLivePinApplier = useProjectStore((s) => s.registerLivePinApplier);
   const highlightSeq = useProjectStore((s) => s.highlightSeq);
   const docExternalRev = useProjectStore((s) => s.docExternalRev);
 
@@ -214,8 +226,21 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
   const hasTool = (id: ToolbarItemId) => toolbarItems.includes(id);
   const [renamingChapter, setRenamingChapter] = useState(false);
   const [chapterTitleDraft, setChapterTitleDraft] = useState("");
+  const [chapterMenuOpen, setChapterMenuOpen] = useState(false);
+  const chapterMenuRef = useRef<HTMLDivElement | null>(null);
   const [resolvedDomChildIdx, setResolvedDomChildIdx] = useState<number | null>(null);
   const [, setToolbarTick] = useState(0);
+
+  useEffect(() => {
+    if (!chapterMenuOpen) return undefined;
+    const onDocDown = (e: MouseEvent) => {
+      if (chapterMenuRef.current && !chapterMenuRef.current.contains(e.target as Node)) {
+        setChapterMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocDown);
+    return () => document.removeEventListener("mousedown", onDocDown);
+  }, [chapterMenuOpen]);
 
   const editorDomRef = useRef<HTMLDivElement | null>(null);
 
@@ -273,9 +298,122 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
     check.refresh({ resetIgnored: chapterChanged });
   }, [editor, chapter?.id, docExternalRev, check.refresh]);
 
-  // Highlight the target text span (via CSS Custom Highlight API) and resolve the
-  // exact 1-based non-empty DOM child block in .ProseMirror so blank lines never
-  // shift or misalign suggestion highlights.
+  // Register live ProseMirror pin applier so clicking Accept on a suggestion in
+  // the active chapter replaces the exact live-mapped (from, to) span even if
+  // the author manually typed or edited words inside/around the phrase.
+  useEffect(() => {
+    if (!editor || !chapter) {
+      registerLivePinApplier(null);
+      return undefined;
+    }
+    const activeChId = chapter.id;
+    registerLivePinApplier((suggestionId, targetChapterId, newText) => {
+      if (targetChapterId && targetChapterId !== activeChId) return false;
+      const pin = getSuggestionPin(editor, suggestionId);
+      if (!pin || pin.to <= pin.from) return false;
+      const maxPos = editor.state.doc.content.size;
+      const from = Math.max(0, Math.min(maxPos, pin.from));
+      const to = Math.max(from, Math.min(maxPos, pin.to));
+      if (to <= from) return false;
+      editor.chain().insertContentAt({ from, to }, newText).run();
+      return true;
+    });
+    return () => registerLivePinApplier(null);
+  }, [editor, chapter?.id, registerLivePinApplier]);
+
+  // Track which chapter/external-rev our live ProseMirror pins belong to so we
+  // preserve live-mapped positions during manual typing and only re-resolve when
+  // new suggestions arrive, chapter changes, or external revisions apply.
+  const pinnedDocRef = useRef<{ chapterId: string | null; docExternalRev: number }>({
+    chapterId: null,
+    docExternalRev: -1,
+  });
+
+  useEffect(() => {
+    if (!editor || !chapter) return;
+    const docChangedExternally =
+      pinnedDocRef.current.chapterId !== chapter.id ||
+      pinnedDocRef.current.docExternalRev !== docExternalRev;
+    pinnedDocRef.current = { chapterId: chapter.id, docExternalRev };
+
+    const chapterPins = pendingSuggestionPins.filter(
+      (p) => !p.chapterId || p.chapterId === chapter.id,
+    );
+    if (chapterPins.length === 0) {
+      clearSuggestionPins(editor);
+      return;
+    }
+
+    const existingLive = docChangedExternally ? new Map() : getAllSuggestionPins(editor);
+    const doc = editor.state.doc;
+
+    // Collect top-level blocks once for fast span resolution
+    const blocks: Array<{
+      domIdx: number;
+      nonEmptyIdx: number;
+      text: string;
+      positions: number[];
+    }> = [];
+    let nonEmptyCounter = 0;
+    doc.forEach((blockNode, blockOffset, domIdx) => {
+      const { text, positions } = extractBlockTextWithPositions(blockNode, blockOffset);
+      if (text.trim().length > 0) {
+        nonEmptyCounter += 1;
+        blocks.push({ domIdx, nonEmptyIdx: nonEmptyCounter, text, positions });
+      }
+    });
+
+    const resolved: PinnedSuggestionRange[] = [];
+    for (const item of chapterPins) {
+      const live = existingLive.get(item.id);
+      if (live && live.to > live.from && live.to <= doc.content.size) {
+        resolved.push({ id: item.id, from: live.from, to: live.to });
+        continue;
+      }
+
+      const needle = cleanSuggestionNeedle(item.originalText ?? "");
+      if (!needle && !item.prefixContext && !item.suffixContext) continue;
+
+      const ordered = [...blocks];
+      if (item.lineNumber != null && item.lineNumber >= 1) {
+        ordered.sort(
+          (a, b) =>
+            Math.abs(a.nonEmptyIdx - item.lineNumber!) -
+            Math.abs(b.nonEmptyIdx - item.lineNumber!),
+        );
+      }
+
+      for (const blk of ordered) {
+        const span = findAnchoredSpan(blk.text, needle, {
+          prefixContext: item.prefixContext,
+          suffixContext: item.suffixContext,
+        });
+        if (span) {
+          const range = matchSpanToDocRange(blk.positions, span.index, span.length);
+          if (range) {
+            resolved.push({ id: item.id, from: range.from, to: range.to });
+            break;
+          }
+        }
+      }
+    }
+
+    const activeId =
+      highlightedChapterId && highlightedChapterId !== chapter.id
+        ? null
+        : highlightedSuggestionId;
+    setSuggestionPins(editor, resolved, activeId);
+  }, [
+    editor,
+    chapter?.id,
+    docExternalRev,
+    pendingSuggestionPins,
+    highlightedChapterId,
+    highlightedSuggestionId,
+  ]);
+
+  // Highlight the target text span (via live ProseMirror pin decoration or CSS
+  // Custom Highlight API) strictly scoped to the reviewed chapter.
   useEffect(() => {
     const clearCustomHighlight = () => {
       try {
@@ -300,8 +438,42 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
       return undefined;
     }
 
+    // Chapter guard: never highlight a suggestion belonging to a different chapter!
+    if (highlightedChapterId && chapter && highlightedChapterId !== chapter.id) {
+      setActiveSuggestionPin(editor, null);
+      setResolvedDomChildIdx(null);
+      return clearCustomHighlight;
+    }
+
     const children = Array.from(pmRoot.children) as HTMLElement[];
+
+    // 1. Prefer the live ProseMirror-mapped suggestion pin (immune to manual typing!)
+    if (editor && highlightedSuggestionId) {
+      const pin = getSuggestionPin(editor, highlightedSuggestionId);
+      if (pin && pin.to > pin.from && pin.to <= editor.state.doc.content.size) {
+        setActiveSuggestionPin(editor, highlightedSuggestionId);
+        try {
+          const blockIdx = editor.state.doc.resolve(pin.from).index(0) + 1;
+          setResolvedDomChildIdx(blockIdx);
+          const targetEl = children[blockIdx - 1];
+          if (targetEl && typeof targetEl.scrollIntoView === "function") {
+            targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+          }
+        } catch {
+          setResolvedDomChildIdx(null);
+        }
+        return clearCustomHighlight;
+      }
+    }
+
+    if (editor) {
+      setActiveSuggestionPin(editor, null);
+    }
+
     const needle = cleanSuggestionNeedle(highlightedText ?? "");
+    const activePinMeta = highlightedSuggestionId
+      ? pendingSuggestionPins.find((p) => p.id === highlightedSuggestionId)
+      : undefined;
 
     if (needle) {
       // Search blocks starting near highlightedLine if provided so repeated
@@ -335,17 +507,26 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
               textNodes.push({ node: t, start: full.length, end: full.length + len });
               full += t.nodeValue;
             }
-          } else if (
-            cur.nodeType === Node.ELEMENT_NODE &&
-            (cur as Element).tagName === "BR"
-          ) {
-            full += " ";
+          } else if (cur.nodeType === Node.ELEMENT_NODE) {
+            const tag = (cur as Element).tagName;
+            if (tag === "BR") {
+              full += " ";
+            } else if (
+              (tag === "P" || tag === "LI" || tag === "DIV") &&
+              full.length > 0 &&
+              !/\s$/.test(full)
+            ) {
+              full += " ";
+            }
           }
           cur = walker.nextNode();
         }
         if (!full.trim()) continue;
 
-        const span = findFlexibleSpan(full, needle);
+        const span = findAnchoredSpan(full, needle, {
+          prefixContext: activePinMeta?.prefixContext,
+          suffixContext: activePinMeta?.suffixContext,
+        });
         if (span) {
           const matchIdx = span.index;
           const matchEnd = span.index + span.length;
@@ -413,7 +594,17 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
 
     setResolvedDomChildIdx(null);
     return clearCustomHighlight;
-  }, [editor, highlightedText, highlightedLine, highlightSeq, docExternalRev, chapter?.id]);
+  }, [
+    editor,
+    highlightedText,
+    highlightedLine,
+    highlightedChapterId,
+    highlightedSuggestionId,
+    pendingSuggestionPins,
+    highlightSeq,
+    docExternalRev,
+    chapter?.id,
+  ]);
 
   // Keyboard shortcuts: F2 toggles focus mode; Ctrl+S / Cmd+S saves chapter immediately.
   useEffect(() => {
@@ -537,66 +728,101 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
               </option>
             ))}
           </select>
-          <button
-            type="button"
-            className="ps-tool-icon"
-            title="New Chapter"
-            aria-label="New Chapter"
-            onClick={async () => {
-              const ch = await createChapter();
-              if (ch) toast.success(`Created ${ch.title}`);
-            }}
-          >
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8">
-              <path d="M8 3v10M3 8h10" strokeLinecap="round" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="ps-tool-icon"
-            title="Rename Chapter"
-            aria-label="Rename Chapter"
-            onClick={() => {
-              setChapterTitleDraft(chapter.title);
-              setRenamingChapter(true);
-            }}
-          >
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z" strokeLinejoin="round" />
-            </svg>
-          </button>
-          {chapters.length > 1 && (
+          <div ref={chapterMenuRef} className="ps-tool-dropdown-wrap">
             <button
               type="button"
-              className="ps-tool-icon"
-              title="Delete Current Chapter"
-              aria-label="Delete Current Chapter"
+              className={`ps-tool-icon${chapterMenuOpen ? " is-active" : ""}`}
+              title="Chapter Actions (New, Rename, Delete, Save)"
+              aria-label="Chapter Actions"
+              aria-expanded={chapterMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => setChapterMenuOpen((o) => !o)}
+            >
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
+                <circle cx="3.5" cy="8" r="1.3" />
+                <circle cx="8" cy="8" r="1.3" />
+                <circle cx="12.5" cy="8" r="1.3" />
+              </svg>
+            </button>
+            {chapterMenuOpen && (
+              <div className="ps-toolbar-dropdown-menu" role="menu" aria-label="Chapter Actions">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ps-toolbar-dropdown-item"
+                  onClick={async () => {
+                    setChapterMenuOpen(false);
+                    const ch = await createChapter();
+                    if (ch) toast.success(`Created ${ch.title}`);
+                  }}
+                >
+                  <span className="ps-toolbar-dropdown-check">+</span>
+                  <span className="ps-toolbar-dropdown-label">New Chapter</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ps-toolbar-dropdown-item"
+                  onClick={() => {
+                    setChapterMenuOpen(false);
+                    setChapterTitleDraft(chapter.title);
+                    setRenamingChapter(true);
+                  }}
+                >
+                  <span className="ps-toolbar-dropdown-check">✎</span>
+                  <span className="ps-toolbar-dropdown-label">Rename Chapter…</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ps-toolbar-dropdown-item"
+                  onClick={() => {
+                    setChapterMenuOpen(false);
+                    void saveChapterNow().then(() => {
+                      toast.success("Chapter saved");
+                    });
+                  }}
+                >
+                  <span className="ps-toolbar-dropdown-check">💾</span>
+                  <span className="ps-toolbar-dropdown-label">Save Now (Ctrl+S)</span>
+                </button>
+                {chapters.length > 1 && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ps-toolbar-dropdown-item"
+                    style={{ color: "var(--ps-danger)" }}
+                    onClick={() => {
+                      setChapterMenuOpen(false);
+                      void deleteChapter(chapter.id);
+                      toast.info(`Deleted ${chapter.title}`);
+                    }}
+                  >
+                    <span className="ps-toolbar-dropdown-check">✕</span>
+                    <span className="ps-toolbar-dropdown-label">Delete Chapter</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          {!autoSave && autosave.dirty && (
+            <button
+              type="button"
+              className="ps-tool-icon is-active"
+              title="Save Chapter Now (Ctrl+S)"
+              aria-label="Save Chapter Now"
               onClick={() => {
-                void deleteChapter(chapter.id);
-                toast.info(`Deleted ${chapter.title}`);
+                void saveChapterNow().then(() => {
+                  toast.success("Chapter saved");
+                });
               }}
             >
               <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M3 2.5h8.2L13.5 4.8v8.2a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5z" strokeLinejoin="round" />
+                <path d="M5 2.5v3.5h5V2.5M4.5 13.5V9h7v4.5" strokeLinejoin="round" />
               </svg>
             </button>
           )}
-          <button
-            type="button"
-            className={`ps-tool-icon${!autoSave && autosave.dirty ? " is-active" : ""}`}
-            title="Save Chapter Now (Ctrl+S)"
-            aria-label="Save Chapter Now"
-            onClick={() => {
-              void saveChapterNow().then(() => {
-                toast.success("Chapter saved");
-              });
-            }}
-          >
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M3 2.5h8.2L13.5 4.8v8.2a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5z" strokeLinejoin="round" />
-              <path d="M5 2.5v3.5h5V2.5M4.5 13.5V9h7v4.5" strokeLinejoin="round" />
-            </svg>
-          </button>
           <button
             type="button"
             className={`ps-tool-icon ps-formatting-toggle-btn${formattingOpen ? " is-active" : ""}`}

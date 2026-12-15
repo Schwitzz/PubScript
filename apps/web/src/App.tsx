@@ -7,6 +7,7 @@ import { ImportDialog } from "./features/import/ImportDialog.js";
 import { AISidebar } from "./features/ai/AISidebar.js";
 import { ToastViewport } from "@pubscript/ui";
 import { useSettings } from "./store/settings.js";
+import { api } from "./api.js";
 import Write from "./routes/Write.js";
 import { Characters } from "./routes/Characters.js";
 import { Plot } from "./routes/Plot.js";
@@ -49,7 +50,27 @@ export default function App() {
   const navCollapsed = useSettings((s) => s.navCollapsed);
   const aiSidebarOpen = useSettings((s) => s.aiSidebarOpen);
   const focusMode = useSettings((s) => s.focusMode);
+  const uiPreset = useSettings((s) => s.uiPreset);
   const setSettings = useSettings((s) => s.set);
+
+  // Auto-pull host settings on boot when client sync or Keep Host AI Settings is enabled (Issue #14)
+  useEffect(() => {
+    const st = useSettings.getState();
+    if (!st.serverEnabled || (!st.syncHostSettingsOnClient && !st.keepHostAISettings)) return;
+    let cancelled = false;
+    void api.getHostSettings(st.serverPort).then((res) => {
+      if (cancelled || !res.online || !res.shareWithClients) return;
+      useSettings.getState().applyHostSettingsSnapshot({
+        general: res.general,
+        ai: res.ai,
+        applyGeneral: st.syncHostSettingsOnClient,
+        applyAI: st.keepHostAISettings,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Synchronize responsive drawer mode strictly with CSS @media (max-width: 1024px).
   // This prevents User-Agent sniffing from diverging from viewport width on foldables
@@ -135,8 +156,9 @@ export default function App() {
   return (
     <AuthGate>
       <div
-        className={`ps-app${navCollapsed ? " is-nav-collapsed" : ""}${aiSidebarOpen ? " is-ai-open" : ""}${focusMode ? " is-focus-mode" : ""}${isCompactViewport ? " is-mobile" : ""}${drawerOpen ? " is-mobile-nav-open" : ""}`}
+        className={`ps-app ps-ui-${uiPreset}${navCollapsed ? " is-nav-collapsed" : ""}${aiSidebarOpen ? " is-ai-open" : ""}${focusMode ? " is-focus-mode" : ""}${isCompactViewport ? " is-mobile" : ""}${drawerOpen ? " is-mobile-nav-open" : ""}`}
         data-mobile={isCompactViewport ? "true" : "false"}
+        data-ui-preset={uiPreset}
       >
         <SplashScreen />
         <div

@@ -320,6 +320,8 @@ export interface AISuggestion {
   chapterId?: string | undefined;
   originalText?: string | undefined;
   newText?: string | undefined;
+  prefixContext?: string | undefined;
+  suffixContext?: string | undefined;
   anchorIndex?: number | undefined;
   spanLength?: number | undefined;
   status: AISuggestionStatus;

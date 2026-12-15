@@ -833,4 +833,170 @@ export const api = {
     }
     return { savedOnServer: false };
   },
+
+  getHostSettings: async (
+    portHint?: number,
+  ): Promise<{
+    online: boolean;
+    shareWithClients: boolean;
+    updatedAt: string | null;
+    general: Record<string, unknown> | null;
+    ai: Record<string, unknown> | null;
+  }> => {
+    const endpoints = buildHostEndpoints("/api/system/host-settings", portHint);
+    for (const url of endpoints) {
+      try {
+        const res = await fetch(url, {
+          credentials: "include",
+          headers: authHeaders(),
+        });
+        const ct = res.headers.get("content-type") ?? "";
+        if (res.ok && ct.includes("application/json")) {
+          const data = (await res.json()) as {
+            shareWithClients?: boolean;
+            updatedAt?: string | null;
+            general?: Record<string, unknown> | null;
+            ai?: Record<string, unknown> | null;
+          };
+          return {
+            online: true,
+            shareWithClients: data.shareWithClients ?? true,
+            updatedAt: data.updatedAt ?? null,
+            general: data.general ?? null,
+            ai: data.ai ?? null,
+          };
+        }
+      } catch {
+        /* try next */
+      }
+    }
+    return {
+      online: false,
+      shareWithClients: false,
+      updatedAt: null,
+      general: null,
+      ai: null,
+    };
+  },
+
+  saveHostSettings: async (
+    payload: {
+      shareWithClients?: boolean;
+      general?: Record<string, unknown>;
+      ai?: Record<string, unknown>;
+    },
+    portHint?: number,
+  ): Promise<{ online: boolean; updatedAt: string | null }> => {
+    const endpoints = buildHostEndpoints("/api/system/host-settings", portHint);
+    for (const url of endpoints) {
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          credentials: "include",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify(payload),
+        });
+        const ct = res.headers.get("content-type") ?? "";
+        if (res.ok && ct.includes("application/json")) {
+          const data = (await res.json()) as { ok?: boolean; updatedAt?: string | null };
+          if (data.ok) {
+            return { online: true, updatedAt: data.updatedAt ?? null };
+          }
+        }
+      } catch {
+        /* try next */
+      }
+    }
+    return { online: false, updatedAt: null };
+  },
+
+  listHostFiles: async (
+    dirPath?: string,
+    portHint?: number,
+  ): Promise<{
+    online: boolean;
+    currentPath: string;
+    parentPath: string | null;
+    homePath: string;
+    directories: { name: string; path: string }[];
+    files: { name: string; path: string; size: number; ext: string }[];
+  }> => {
+    const query = dirPath ? `?path=${encodeURIComponent(dirPath)}` : "";
+    const endpoints = buildHostEndpoints(`/api/system/list-files${query}`, portHint);
+    for (const url of endpoints) {
+      try {
+        const res = await fetch(url, {
+          credentials: "include",
+          headers: authHeaders(),
+        });
+        const ct = res.headers.get("content-type") ?? "";
+        if (res.ok && ct.includes("application/json")) {
+          const data = (await res.json()) as {
+            currentPath: string;
+            parentPath: string | null;
+            homePath: string;
+            directories: { name: string; path: string }[];
+            files: { name: string; path: string; size: number; ext: string }[];
+          };
+          return {
+            online: true,
+            currentPath: data.currentPath,
+            parentPath: data.parentPath,
+            homePath: data.homePath,
+            directories: data.directories ?? [],
+            files: data.files ?? [],
+          };
+        }
+      } catch {
+        /* try next */
+      }
+    }
+    return {
+      online: false,
+      currentPath: dirPath || "~/Documents/PubScript",
+      parentPath: null,
+      homePath: "~",
+      directories: [],
+      files: [],
+    };
+  },
+
+  readHostImportFile: async (
+    filePath: string,
+    portHint?: number,
+  ): Promise<{ ok: boolean; fileName?: string; bytes?: Uint8Array; error?: string }> => {
+    const endpoints = buildHostEndpoints("/api/system/read-import-file", portHint);
+    for (const url of endpoints) {
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          credentials: "include",
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ path: filePath }),
+        });
+        const ct = res.headers.get("content-type") ?? "";
+        if (res.ok && ct.includes("application/json")) {
+          const data = (await res.json()) as {
+            ok?: boolean;
+            fileName?: string;
+            base64Data?: string;
+          };
+          if (data.ok && data.fileName && typeof data.base64Data === "string") {
+            const bin = atob(data.base64Data);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) {
+              bytes[i] = bin.charCodeAt(i);
+            }
+            return { ok: true, fileName: data.fileName, bytes };
+          }
+        } else if (ct.includes("application/json")) {
+          const err = (await res.json()) as { error?: string; message?: string };
+          return { ok: false, error: err.message || err.error || `HTTP ${res.status}` };
+        }
+      } catch {
+        /* try next */
+      }
+    }
+    return { ok: false, error: "Could not reach host server to read file." };
+  },
 };

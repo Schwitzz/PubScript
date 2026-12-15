@@ -47,6 +47,14 @@ export { throttle, createIdleDetector } from "./perf.js";
 export {
   CheckService,
   buildCheckDecorations,
+  SuggestionPinsExtension,
+  setSuggestionPins,
+  setActiveSuggestionPin,
+  clearSuggestionPins,
+  getSuggestionPin,
+  getAllSuggestionPins,
+  extractBlockTextWithPositions,
+  matchSpanToDocRange,
 } from "./decorations/index.js";
 export type {
   CheckServiceOptions,
@@ -54,6 +62,8 @@ export type {
   CheckCounts,
   CheckedIssue,
   BlockIssues,
+  PinnedSuggestionRange,
+  SuggestionPinsState,
 } from "./decorations/index.js";
 
 export { HunspellSpellEngine } from "./spell/hunspell-engine.js";

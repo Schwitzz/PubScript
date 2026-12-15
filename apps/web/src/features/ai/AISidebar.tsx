@@ -6,7 +6,6 @@ import {
   createIndexedDBPersistence,
   createInMemoryPersistence,
   formatCraftReferencesForPrompt,
-  isSafeCraftUrl,
   parseSSEEvent,
   readSSEEvents,
   retrieveCraftResources,
@@ -22,16 +21,24 @@ import {
   type AISession,
   type AISuggestion,
   type NoteKind,
-  type SuggestionKind,
 } from "@pubscript/core";
 import { Badge, Button, toast } from "@pubscript/ui";
 import { useProjectStore } from "../../store/project-store.js";
 import {
   useSettings,
   LINE_SUGGESTION_PROMPT_RULES,
+  MARKDOWN_RESPONSE_FORMAT_RULES,
   type AIContextOptions,
 } from "../../store/settings.js";
 import { cleanSuggestionNeedle, findFlexibleSpan } from "./text-match.js";
+import { renderMarkdownMessage } from "./markdown-render.js";
+import {
+  extractChapterLines,
+  parseSuggestionBlocks,
+  type ChapterLine,
+  type ParsedLineSuggestion,
+} from "./suggestion-parser.js";
+export type { ChapterLine };
 import {
   ALL_AUTO_ENTITY_TARGETS,
   buildAutoEntityPromptRules,
@@ -61,39 +68,6 @@ const NOTE_KINDS: { value: NoteKind; label: string }[] = [
   { value: "general", label: "General" },
 ];
 
-export interface ChapterLine {
-  lineNumber: number;
-  text: string;
-}
-
-function extractChapterLines(
-  doc: { content?: Array<Record<string, unknown>> } | undefined,
-): ChapterLine[] {
-  if (!doc || !Array.isArray(doc.content)) return [];
-  const out: ChapterLine[] = [];
-  for (const block of doc.content) {
-    const parts: string[] = [];
-    const walk = (node: Record<string, unknown>) => {
-      if (typeof node.text === "string") parts.push(node.text);
-      else if (node.type === "hardBreak") parts.push(" ");
-      if (Array.isArray(node.content)) {
-        for (const c of node.content) {
-          if (c && typeof c === "object") walk(c as Record<string, unknown>);
-        }
-      }
-    };
-    walk(block);
-    const trimmed = parts.join("").trim();
-    if (trimmed.length > 0) {
-      out.push({
-        lineNumber: out.length + 1,
-        text: trimmed,
-      });
-    }
-  }
-  return out;
-}
-
 /**
  * Re-anchor a suggestion's 1-based non-empty paragraph index when blocks are
  * inserted, deleted, or edited in the inline editor, while preserving the
@@ -121,105 +95,6 @@ function resolveAdjustedLine(
     }
   }
   return null;
-}
-
-interface ParsedLineSuggestion {
-  lineNumber: number;
-  kind: SuggestionKind;
-  title: string;
-  originalText: string;
-  newText: string;
-  summary: string;
-}
-
-function parseSuggestionBlocks(
-  rawText: string,
-  chapterLines: ChapterLine[],
-): { cleanText: string; parsed: ParsedLineSuggestion[] } {
-  const parsed: ParsedLineSuggestion[] = [];
-  const normKey = (s: string) => cleanSuggestionNeedle(s).toLowerCase();
-
-  const addParsed = (rawOrig: string, newText: string, title?: string, summary?: string) => {
-    const cleanOrig = cleanSuggestionNeedle(rawOrig);
-    const cleanNew = newText
-      .replace(/^\s*\[?\s*line\s+\d+\s*\]?\s*[:\-–—]?\s*/i, "")
-      .replace(/^["“'`]+|["”'`]+$/g, "")
-      .trim();
-    if (!cleanOrig || !cleanNew || cleanOrig === cleanNew) return;
-    if (parsed.some((p) => normKey(p.originalText) === normKey(cleanOrig))) return;
-
-    const matchedLine = chapterLines.find((l) => findFlexibleSpan(l.text, cleanOrig) !== null);
-    // If we found the exact span in the manuscript, canonicalize originalText to the
-    // actual manuscript slice so highlighting and replacement are always 100% anchored.
-    let canonicalOrig = cleanOrig;
-    if (matchedLine) {
-      const span = findFlexibleSpan(matchedLine.text, cleanOrig);
-      if (span) {
-        canonicalOrig = matchedLine.text.slice(span.index, span.index + span.length);
-      }
-    }
-    const lineNumber = matchedLine?.lineNumber ?? 1;
-
-    parsed.push({
-      lineNumber,
-      kind: "review",
-      title: title?.replace(/^\*+|\*+$/g, "").trim() || "Granular Prose Edit",
-      originalText: canonicalOrig,
-      newText: cleanNew,
-      summary:
-        summary?.replace(/^\*+|\*+$/g, "").trim() ||
-        "Targeted phrase-level revision pegged to manuscript text.",
-    });
-  };
-
-  // 1. Standard <<<SUGGESTION ... SUGGESTION>>> or <<<SUGGESTION ... >>> blocks (supports multi-line fields!)
-  const blockRegex = /<<<SUGGESTION\b([\s\S]*?)(?:SUGGESTION>>>|>>>)/gi;
-  const fieldLookahead =
-    "(?=\\n\\s*[*_]*(?:TITLE|LINE|ORIGINAL|REPLACEMENT|NEW|SUGGESTED|SUMMARY|RATIONALE|REASON)[*_]*\\s*:|$)";
-  let cleanText = rawText
-    .replace(blockRegex, (_match, body: string) => {
-      const getField = (name: string): string => {
-        const m = body.match(
-          new RegExp(`^\\s*[*_]*${name}[*_]*\\s*:\\s*([\\s\\S]*?)${fieldLookahead}`, "im"),
-        );
-        return m?.[1]?.trim() ?? "";
-      };
-      const rawOrig = getField("ORIGINAL");
-      const newText = getField("REPLACEMENT") || getField("NEW") || getField("SUGGESTED");
-      const title = getField("TITLE");
-      const summary = getField("SUMMARY") || getField("RATIONALE") || getField("REASON");
-      addParsed(rawOrig, newText, title, summary);
-      return "";
-    })
-    .trim();
-
-  // 2. Fallback parser for models that emit ORIGINAL: ... / REPLACEMENT: ... without <<<SUGGESTION delimiters
-  if (parsed.length === 0) {
-    const looseRegex =
-      /(?:^|\n)\s*(?:[-*•]|\d+\.)?\s*[*_]*(?:TITLE\s*:\s*([^\n]+)\n\s*)?[*_]*ORIGINAL[*_]*\s*:\s*["“]?([^\n"”]+)["”]?\s*\n\s*[*_]*(?:REPLACEMENT|NEW|SUGGESTED)[*_]*\s*:\s*["“]?([^\n"”]+)["”]?(?:\s*\n\s*[*_]*(?:SUMMARY|RATIONALE|REASON)[*_]*\s*:\s*([^\n]+))?/gi;
-    let m: RegExpExecArray | null;
-    while ((m = looseRegex.exec(rawText)) !== null) {
-      addParsed(m[2] ?? "", m[3] ?? "", m[1], m[4]);
-    }
-  }
-
-  // 3. Fallback parser for models that emit `"original phrase" -> "replacement phrase"`
-  if (parsed.length === 0) {
-    const arrowRegex = /["“]([^"”\n]{10,160})["”]\s*(?:->|→|=>)\s*["“]([^"”\n]{4,200})["”]/g;
-    let m: RegExpExecArray | null;
-    while ((m = arrowRegex.exec(rawText)) !== null) {
-      const candidateOrig = (m[1] ?? "").trim();
-      if (chapterLines.some((l) => findFlexibleSpan(l.text, candidateOrig) !== null)) {
-        addParsed(candidateOrig, m[2] ?? "", "Inline Phrase Revision");
-      }
-    }
-  }
-
-  if (!cleanText && parsed.length > 0) {
-    cleanText = `Generated ${parsed.length} inline edit suggestion${parsed.length === 1 ? "" : "s"} in the Suggestions tab.`;
-  }
-
-  return { cleanText, parsed };
 }
 
 /**
@@ -431,12 +306,15 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
   const project = useProjectStore((s) => s.project);
   const chapters = useProjectStore((s) => s.chapters);
   const activeChapterId = useProjectStore((s) => s.activeChapterId);
+  const selectChapter = useProjectStore((s) => s.selectChapter);
   const entities = useProjectStore((s) => s.entities);
   const plotBeats = useProjectStore((s) => s.plotBeats);
   const highlightedLine = useProjectStore((s) => s.highlightedLine);
   const highlightedText = useProjectStore((s) => s.highlightedText);
   const setHighlightedLine = useProjectStore((s) => s.setHighlightedLine);
   const setHighlightedText = useProjectStore((s) => s.setHighlightedText);
+  const setHighlightTarget = useProjectStore((s) => s.setHighlightTarget);
+  const setPendingSuggestionPins = useProjectStore((s) => s.setPendingSuggestionPins);
   const applyLineEdit = useProjectStore((s) => s.applyLineEdit);
   const addSurfaceSuggestions = useProjectStore((s) => s.addSurfaceSuggestions);
 
@@ -706,30 +584,56 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
 
   const focusedSuggestion = pendingSuggestions[focusedIndex] ?? null;
 
+  // Keep WritingView's live ProseMirror pin registry in sync with pending suggestions
+  useEffect(() => {
+    setPendingSuggestionPins(
+      pendingSuggestions.map((sg) => ({
+        id: sg.id,
+        chapterId: sg.chapterId,
+        originalText: sg.originalText,
+        lineNumber: sg.lineNumber,
+        prefixContext: sg.prefixContext,
+        suffixContext: sg.suffixContext,
+      })),
+    );
+  }, [pendingSuggestions, setPendingSuggestionPins]);
+
   useEffect(() => {
     if (activeTab === "suggestions" && focusedSuggestion) {
-      if (focusedSuggestion.originalText) {
-        setHighlightedText(focusedSuggestion.originalText);
+      if (
+        focusedSuggestion.chapterId &&
+        focusedSuggestion.chapterId !== activeChapterId &&
+        chapters.some((c) => c.id === focusedSuggestion.chapterId)
+      ) {
+        void selectChapter(focusedSuggestion.chapterId);
       }
-      if (focusedSuggestion.lineNumber) {
-        setHighlightedLine(focusedSuggestion.lineNumber);
-      }
+      setHighlightTarget(
+        focusedSuggestion.originalText ?? null,
+        focusedSuggestion.lineNumber ?? null,
+        {
+          chapterId: focusedSuggestion.chapterId ?? null,
+          suggestionId: focusedSuggestion.id,
+        },
+      );
     }
   }, [
     activeTab,
     focusedSuggestion?.id,
     focusedSuggestion?.originalText,
     focusedSuggestion?.lineNumber,
-    setHighlightedText,
-    setHighlightedLine,
+    focusedSuggestion?.chapterId,
+    activeChapterId,
+    chapters,
+    selectChapter,
+    setHighlightTarget,
   ]);
 
   useEffect(() => {
     return () => {
-      setHighlightedLine(null);
-      setHighlightedText(null);
+      setHighlightTarget(null, null);
+      setPendingSuggestionPins([]);
     };
-  }, [setHighlightedLine, setHighlightedText]);
+  }, [setHighlightTarget, setPendingSuggestionPins]);
 
   const reloadAll = useCallback(async () => {
     if (!aiStore) return;
@@ -945,7 +849,11 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
             })
           : [];
       const craftPromptBlock = formatCraftReferencesForPrompt(craftMatches);
-      const systemPromptWithLines = [baseSystemPrompt, craftPromptBlock]
+      const systemPromptWithLines = [
+        baseSystemPrompt,
+        MARKDOWN_RESPONSE_FORMAT_RULES,
+        craftPromptBlock,
+      ]
         .filter(Boolean)
         .join("\n\n");
 
@@ -1552,7 +1460,9 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
             text: item.newText,
             newText: item.newText,
             originalText: item.originalText,
-            lineNumber: item.lineNumber,
+            ...(item.prefixContext ? { prefixContext: item.prefixContext } : {}),
+            ...(item.suffixContext ? { suffixContext: item.suffixContext } : {}),
+            ...(item.lineNumber != null ? { lineNumber: item.lineNumber } : {}),
             ...(activeChapter?.id ? { chapterId: activeChapter.id } : {}),
             summary: item.summary,
             status: "pending",
@@ -1612,13 +1522,18 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
       setSuggestions(updatedSuggestions);
       setSessions(await aiStore.listSessions());
 
-      if (parsedSuggestions.length > 0 && parsedSuggestions[0]) {
-        if (parsedSuggestions[0].originalText) {
-          setHighlightedText(parsedSuggestions[0].originalText);
-        }
-        if (parsedSuggestions[0].lineNumber) {
-          setHighlightedLine(parsedSuggestions[0].lineNumber);
-        }
+      const sortedPending = updatedSuggestions
+        .filter((sg) => sg.status === "pending")
+        .sort((a, b) => (a.lineNumber ?? 9999) - (b.lineNumber ?? 9999));
+      if (sortedPending.length > 0 && sortedPending[0]) {
+        setHighlightTarget(
+          sortedPending[0].originalText ?? null,
+          sortedPending[0].lineNumber ?? null,
+          {
+            chapterId: sortedPending[0].chapterId ?? null,
+            suggestionId: sortedPending[0].id,
+          },
+        );
       }
     } finally {
       abortControllerRef.current = null;
@@ -1679,22 +1594,29 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
     const nextPending = updatedAll.filter((item) => item.status === "pending");
     if (nextPending.length === 0) {
       setFocusedIndex(0);
-      setHighlightedLine(null);
-      setHighlightedText(null);
+      setHighlightTarget(null, null);
       return;
     }
+    const sortedNextPending = [...nextPending].sort(
+      (a, b) => (a.lineNumber ?? 9999) - (b.lineNumber ?? 9999),
+    );
     const nextIdx = Math.min(
       prevIdx >= 0 ? prevIdx : focusedIndex,
-      nextPending.length - 1,
+      sortedNextPending.length - 1,
     );
-    const nextSg = nextPending[nextIdx]!;
+    const nextSg = sortedNextPending[nextIdx]!;
     setFocusedIndex(nextIdx);
-    if (nextSg.originalText) {
-      setHighlightedText(nextSg.originalText);
+    if (
+      nextSg.chapterId &&
+      nextSg.chapterId !== activeChapterId &&
+      chapters.some((c) => c.id === nextSg.chapterId)
+    ) {
+      void selectChapter(nextSg.chapterId);
     }
-    if (nextSg.lineNumber != null) {
-      setHighlightedLine(nextSg.lineNumber);
-    }
+    setHighlightTarget(nextSg.originalText ?? null, nextSg.lineNumber ?? null, {
+      chapterId: nextSg.chapterId ?? null,
+      suggestionId: nextSg.id,
+    });
   };
 
   const handleAcceptSuggestion = async (sg: AISuggestion) => {
@@ -1702,12 +1624,24 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
     const replacement = (draftEdits[sg.id] ?? sg.newText ?? sg.text).trim();
     if (!replacement) return;
 
+    // Ensure the reviewed chapter is active before applying so live pins and visual feedback align
+    if (
+      sg.chapterId &&
+      sg.chapterId !== activeChapterId &&
+      chapters.some((c) => c.id === sg.chapterId)
+    ) {
+      await selectChapter(sg.chapterId);
+    }
+
     // Apply the edit to the manuscript FIRST so we never delete a suggestion
     // that failed to match or persist.
     const applied = await applyLineEdit({
+      suggestionId: sg.id,
       ...(sg.chapterId ? { chapterId: sg.chapterId } : {}),
       ...(sg.lineNumber != null ? { lineNumber: sg.lineNumber } : {}),
       ...(sg.originalText ? { originalText: sg.originalText } : {}),
+      ...(sg.prefixContext ? { prefixContext: sg.prefixContext } : {}),
+      ...(sg.suffixContext ? { suffixContext: sg.suffixContext } : {}),
       newText: replacement,
     });
 
@@ -1818,80 +1752,33 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
   };
 
   const handleHighlightSuggestionTarget = (sg: {
+    id?: string | undefined;
+    chapterId?: string | undefined;
     lineNumber?: number | undefined;
     originalText?: string | undefined;
   }) => {
-    if (sg.originalText) {
-      setHighlightedText(sg.originalText);
+    if (
+      sg.chapterId &&
+      sg.chapterId !== activeChapterId &&
+      chapters.some((c) => c.id === sg.chapterId)
+    ) {
+      void selectChapter(sg.chapterId);
     }
-    if (sg.lineNumber) {
-      setHighlightedLine(sg.lineNumber);
-    }
-  };
-
-  const renderMessageWithLineLinks = (content: string) => {
-    const parts = content.split(
-      /(Target text:\s*"[^"]+"|\[Line\s+\d+\]|\[[^\]]+\]\(https?:\/\/[^\s)]+\))/gi,
-    );
-    return parts.map((part, i) => {
-      const mTarget = part.match(/^Target text:\s*"([^"]+)"$/i);
-      if (mTarget) {
-        const phrase = mTarget[1]!;
-        const isActive = highlightedText === phrase;
-        return (
-          <span key={i}>
-            Target text:{" "}
-            <button
-              type="button"
-              className={`ps-ai-line-pill${isActive ? " is-active" : ""}`}
-              title={`Click to highlight "${phrase}" in the writing editor`}
-              onClick={() => setHighlightedText(phrase)}
-            >
-              ❝ {phrase.slice(0, 34)}
-              {phrase.length > 34 ? "…" : ""} ❞
-            </button>
-          </span>
-        );
-      }
-      const m = part.match(/^\[Line\s+(\d+)\]$/i);
-      if (m) {
-        const num = parseInt(m[1]!, 10);
-        const isHighlighted = highlightedLine === num;
-        return (
-          <button
-            key={i}
-            type="button"
-            className={`ps-ai-line-pill${isHighlighted ? " is-active" : ""}`}
-            title={`Click to highlight paragraph ${num} on the writing screen`}
-            onClick={() => setHighlightedLine(num)}
-          >
-            ¶ {num}
-          </button>
-        );
-      }
-      const mLink = part.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/i);
-      if (mLink) {
-        const label = mLink[1]!;
-        const url = mLink[2]!;
-        if (isSafeCraftUrl(url)) {
-          return (
-            <a
-              key={i}
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="ps-ai-craft-link"
-              title={`Open external craft resource: ${url}`}
-            >
-              {label}
-              <span aria-hidden="true"> ↗</span>
-            </a>
-          );
-        }
-      }
-      return <span key={i}>{part}</span>;
+    setHighlightTarget(sg.originalText ?? null, sg.lineNumber ?? null, {
+      chapterId: sg.chapterId ?? null,
+      suggestionId: sg.id ?? null,
     });
   };
+
+  const renderMessageWithLineLinks = (content: string) =>
+    renderMarkdownMessage(content, {
+      highlightedText,
+      highlightedLine,
+      onHighlightText: (phrase) =>
+        setHighlightTarget(phrase, null, { chapterId: activeChapter?.id ?? null }),
+      onHighlightLine: (num) =>
+        setHighlightTarget(null, num, { chapterId: activeChapter?.id ?? null }),
+    });
 
   return (
     <aside
@@ -2534,7 +2421,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
                   const nextIdx = Math.max(0, focusedIndex - 1);
                   setFocusedIndex(nextIdx);
                   const target = pendingSuggestions[nextIdx];
-                  if (target?.lineNumber) setHighlightedLine(target.lineNumber);
+                  if (target) handleHighlightSuggestionTarget(target);
                 }}
               >
                 ◀ Prev
@@ -2551,7 +2438,7 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
                   const nextIdx = Math.min(pendingSuggestions.length - 1, focusedIndex + 1);
                   setFocusedIndex(nextIdx);
                   const target = pendingSuggestions[nextIdx];
-                  if (target?.lineNumber) setHighlightedLine(target.lineNumber);
+                  if (target) handleHighlightSuggestionTarget(target);
                 }}
               >
                 Next ▶
@@ -2609,6 +2496,9 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
                 const targetPreview = sg.originalText
                   ? `❝ ${sg.originalText.slice(0, 26)}${sg.originalText.length > 26 ? "…" : ""} ❞`
                   : `¶ ${sg.lineNumber ?? 1}`;
+                const sgChapterTitle = sg.chapterId
+                  ? chapters.find((c) => c.id === sg.chapterId)?.title
+                  : undefined;
 
                 return (
                   <div
@@ -2639,8 +2529,11 @@ export function AISidebar({ fullPage = false }: AISidebarProps) {
                         </button>
                         <strong style={{ fontSize: 12.5 }}>{sg.title}</strong>
                       </div>
-                      <span style={{ fontSize: 11, color: "var(--ps-text-muted)", flexShrink: 0 }}>
-                        #{idx + 1}
+                      <span style={{ fontSize: 11, color: "var(--ps-text-muted)", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        {chapters.length > 1 && sgChapterTitle && (
+                          <Badge variant="neutral">{sgChapterTitle}</Badge>
+                        )}
+                        <span>#{idx + 1}</span>
                       </span>
                     </div>
 

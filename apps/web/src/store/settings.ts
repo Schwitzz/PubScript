@@ -19,6 +19,71 @@ import { shouldPreferHostProxy } from "../features/ai/host-routing.js";
 
 export type Density = "compact" | "comfortable";
 export type IndentStyle = "none" | "minimal" | "standard" | "deep";
+export type UIPreset = "simple" | "standard" | "advanced";
+
+export const UI_PRESET_TOOLBAR_ITEMS: Record<UIPreset, ToolbarItemId[]> = {
+  simple: [
+    "undo",
+    "redo",
+    "paragraph",
+    "bold",
+    "italic",
+    "underline",
+    "bulletList",
+    "blockquote",
+    "sceneBreak",
+  ],
+  standard: [
+    "undo",
+    "redo",
+    "paragraph",
+    "fontFamily",
+    "fontSize",
+    "bold",
+    "italic",
+    "underline",
+    "strike",
+    "alignLeft",
+    "alignCenter",
+    "alignJustify",
+    "bulletList",
+    "orderedList",
+    "blockquote",
+    "indentation",
+    "lineSpacing",
+    "sceneBreak",
+    "footnote",
+  ],
+  advanced: [
+    "undo",
+    "redo",
+    "paragraph",
+    "fontFamily",
+    "fontSize",
+    "bold",
+    "italic",
+    "underline",
+    "strike",
+    "highlight",
+    "superscript",
+    "subscript",
+    "textColor",
+    "clearFormatting",
+    "alignLeft",
+    "alignCenter",
+    "alignRight",
+    "alignJustify",
+    "bulletList",
+    "orderedList",
+    "blockquote",
+    "indentation",
+    "lineSpacing",
+    "pageWidth",
+    "sceneBreak",
+    "footnote",
+    "lineNumbers",
+  ],
+};
 
 export interface AIContextOptions {
   includeChapter: boolean;
@@ -304,6 +369,9 @@ export const DEFAULT_AI_PROVIDERS: AIProviderSetting[] = [
   },
 ];
 
+export const MARKDOWN_RESPONSE_FORMAT_RULES =
+  "UNIFORM RESPONSE FORMAT (MARKDOWN): Always format your conversational reply in clean, scannable GitHub-Flavored Markdown so responses stay consistent across models. Use `###` headings for sections (e.g. `### Overview`, `### Key Notes`), concise paragraphs, bulleted or numbered lists, `**bold**` for key terms, `*italics*` for emphasis/titles, and `>` blockquotes for short excerpts. Never wrap your entire reply in a code fence and never emit raw HTML tags.";
+
 export const LINE_SUGGESTION_PROMPT_RULES =
   "IMPORTANT GRANULAR TEXT-ANCHORED PROTOCOL: Anchor every suggested edit to the EXACT verbatim phrase, clause, or single sentence from the manuscript—never rely on line numbers and never replace an entire multi-sentence paragraph at once. Quote the exact target phrase in double quotes (e.g. \"left the mainland before dawn\") in your discussion so the author can click it to highlight that exact phrase in the editor. At the end of your reply, emit 3 to 6 granular suggestion blocks targeting specific phrases, clauses, or sentences in this exact format so the author can step through and click Accept, Deny, or Copy to Note without affecting surrounding sentences:\n<<<SUGGESTION\nTITLE: <short granular edit label, e.g. Sharpen verb phrase / Cut filter word>\nORIGINAL: <exact verbatim phrase, clause, or single sentence copied character-for-character from the chapter>\nREPLACEMENT: <revised text that replaces ONLY the ORIGINAL span>\nSUMMARY: <1-sentence editorial rationale>\nSUGGESTION>>>";
 
@@ -406,6 +474,8 @@ export interface AppSettings {
   // AI Studio Context Selector & Auto-Entity Targets
   aiContextOptions: AIContextOptions;
   autoEntityTargets: AutoEntityTarget[];
+  // UI Complexity Preset (Issue #15)
+  uiPreset: UIPreset;
   // Local / Self-Hosted Server & Startup Settings
   serverEnabled: boolean;
   serverHost: string;
@@ -413,6 +483,11 @@ export interface AppSettings {
   webPort: number;
   serverPort: number;
   serverStartOnBoot: boolean;
+  // Host Settings & File Sync (Issue #14)
+  shareHostSettingsToClients: boolean;
+  syncHostSettingsOnClient: boolean;
+  keepHostAISettings: boolean;
+  keepFilesOnHost: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -454,6 +529,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // AI Studio Context Selector & Auto-Entity Targets
   aiContextOptions: DEFAULT_AI_CONTEXT_OPTIONS,
   autoEntityTargets: DEFAULT_AUTO_ENTITY_TARGETS,
+  // UI Complexity Preset (Issue #15)
+  uiPreset: "standard",
   // Local / Self-Hosted Server & Startup Settings
   serverEnabled: true,
   serverHost: "127.0.0.1",
@@ -461,6 +538,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   webPort: 5173,
   serverPort: 8081,
   serverStartOnBoot: false,
+  // Host Settings & File Sync (Issue #14)
+  shareHostSettingsToClients: true,
+  syncHostSettingsOnClient: false,
+  keepHostAISettings: false,
+  keepFilesOnHost: true,
 };
 
 const STORAGE_KEY = "pubscript.settings.v1";
@@ -551,9 +633,58 @@ function loadSettings(): AppSettings {
   }
 }
 
+export function extractHostGeneralSettings(st: AppSettings): Record<string, unknown> {
+  return {
+    theme: st.theme,
+    accentColor: st.accentColor,
+    textColor: st.textColor,
+    density: st.density,
+    fontFamily: st.fontFamily,
+    fontSize: st.fontSize,
+    leading: st.leading,
+    measure: st.measure,
+    indentStyle: st.indentStyle,
+    toolbarItems: st.toolbarItems,
+    showLineNumbers: st.showLineNumbers,
+    wordCountGoal: st.wordCountGoal,
+    autoSave: st.autoSave,
+    projectDirectory: st.projectDirectory,
+    uiPreset: st.uiPreset,
+    enableSpellcheck: st.enableSpellcheck,
+    enableGrammarCheck: st.enableGrammarCheck,
+    spellcheckLanguage: st.spellcheckLanguage,
+    grammarProvider: st.grammarProvider,
+    grammarServerUrl: st.grammarServerUrl,
+    grammarApiKey: st.grammarApiKey,
+    keepFilesOnHost: st.keepFilesOnHost,
+  };
+}
+
+export function extractHostAISettings(st: AppSettings): Record<string, unknown> {
+  return {
+    aiProviders: st.aiProviders,
+    activeProviderId: st.activeProviderId,
+    activeModel: st.activeModel,
+    aiAgents: st.aiAgents,
+    activeAgentId: st.activeAgentId,
+    enableCraftRag: st.enableCraftRag,
+    customCraftResources: st.customCraftResources,
+    disabledCraftResourceIds: st.disabledCraftResourceIds,
+    aiContextOptions: st.aiContextOptions,
+    autoEntityTargets: st.autoEntityTargets,
+  };
+}
+
 export interface SettingsStore extends AppSettings {
   set: (patch: Partial<AppSettings>) => void;
   setTheme: (theme: ThemeId) => void;
+  setUIPreset: (preset: UIPreset) => void;
+  applyHostSettingsSnapshot: (opts: {
+    general?: Record<string, unknown> | null;
+    ai?: Record<string, unknown> | null;
+    applyGeneral: boolean;
+    applyAI: boolean;
+  }) => boolean;
   updateProvider: (id: string, patch: Partial<AIProviderSetting>) => void;
   addProvider: (provider: Omit<AIProviderSetting, "id">) => AIProviderSetting;
   deleteProvider: (id: string) => void;
@@ -627,6 +758,75 @@ export const useSettings = create<SettingsStore>((set, get) => {
       applyTheme(theme);
       const themeDefaultAccent = THEME_TOKENS[theme]?.css["--ps-accent"] ?? "#7c8bf5";
       get().set({ theme, accentColor: themeDefaultAccent, textColor: "" });
+    },
+    setUIPreset: (preset) => {
+      get().set({
+        uiPreset: preset,
+        toolbarItems: [...UI_PRESET_TOOLBAR_ITEMS[preset]],
+      });
+    },
+    applyHostSettingsSnapshot: ({ general, ai, applyGeneral, applyAI }) => {
+      const patch: Partial<AppSettings> = {};
+      if (applyGeneral && general && typeof general === "object") {
+        const g = general as Partial<AppSettings>;
+        if (typeof g.theme === "string") patch.theme = g.theme;
+        if (typeof g.accentColor === "string") patch.accentColor = g.accentColor;
+        if (typeof g.textColor === "string") patch.textColor = g.textColor;
+        if (g.density === "compact" || g.density === "comfortable") patch.density = g.density;
+        if (typeof g.fontFamily === "string") patch.fontFamily = g.fontFamily;
+        if (typeof g.fontSize === "number") patch.fontSize = g.fontSize;
+        if (typeof g.leading === "number") patch.leading = g.leading;
+        if (typeof g.measure === "number") patch.measure = g.measure;
+        if (
+          g.indentStyle === "none" ||
+          g.indentStyle === "minimal" ||
+          g.indentStyle === "standard" ||
+          g.indentStyle === "deep"
+        ) {
+          patch.indentStyle = g.indentStyle;
+        }
+        if (Array.isArray(g.toolbarItems)) patch.toolbarItems = g.toolbarItems;
+        if (typeof g.showLineNumbers === "boolean") patch.showLineNumbers = g.showLineNumbers;
+        if (typeof g.wordCountGoal === "number") patch.wordCountGoal = g.wordCountGoal;
+        if (typeof g.autoSave === "boolean") patch.autoSave = g.autoSave;
+        if (typeof g.projectDirectory === "string") patch.projectDirectory = g.projectDirectory;
+        if (g.uiPreset === "simple" || g.uiPreset === "standard" || g.uiPreset === "advanced") {
+          patch.uiPreset = g.uiPreset;
+        }
+        if (typeof g.enableSpellcheck === "boolean") patch.enableSpellcheck = g.enableSpellcheck;
+        if (typeof g.enableGrammarCheck === "boolean") patch.enableGrammarCheck = g.enableGrammarCheck;
+        if (typeof g.spellcheckLanguage === "string") patch.spellcheckLanguage = g.spellcheckLanguage;
+        if (typeof g.grammarProvider === "string") patch.grammarProvider = g.grammarProvider;
+        if (typeof g.grammarServerUrl === "string") patch.grammarServerUrl = g.grammarServerUrl;
+        if (typeof g.grammarApiKey === "string") patch.grammarApiKey = g.grammarApiKey;
+        if (typeof g.keepFilesOnHost === "boolean") patch.keepFilesOnHost = g.keepFilesOnHost;
+      }
+      if (applyAI && ai && typeof ai === "object") {
+        const a = ai as Partial<AppSettings>;
+        if (Array.isArray(a.aiProviders) && a.aiProviders.length > 0) {
+          patch.aiProviders = a.aiProviders;
+        }
+        if (typeof a.activeProviderId === "string") patch.activeProviderId = a.activeProviderId;
+        if (typeof a.activeModel === "string") patch.activeModel = a.activeModel;
+        if (Array.isArray(a.aiAgents) && a.aiAgents.length > 0) {
+          patch.aiAgents = a.aiAgents;
+        }
+        if (typeof a.activeAgentId === "string") patch.activeAgentId = a.activeAgentId;
+        if (typeof a.enableCraftRag === "boolean") patch.enableCraftRag = a.enableCraftRag;
+        if (Array.isArray(a.customCraftResources)) patch.customCraftResources = a.customCraftResources;
+        if (Array.isArray(a.disabledCraftResourceIds)) {
+          patch.disabledCraftResourceIds = a.disabledCraftResourceIds;
+        }
+        if (a.aiContextOptions && typeof a.aiContextOptions === "object") {
+          patch.aiContextOptions = a.aiContextOptions;
+        }
+        if (Array.isArray(a.autoEntityTargets) && a.autoEntityTargets.length > 0) {
+          patch.autoEntityTargets = a.autoEntityTargets;
+        }
+      }
+      if (Object.keys(patch).length === 0) return false;
+      get().set(patch);
+      return true;
     },
     updateProvider: (id, patch) => {
       const nextProviders = get().aiProviders.map((p) =>

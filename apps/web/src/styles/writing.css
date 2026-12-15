@@ -361,11 +361,99 @@
   white-space: nowrap;
 }
 
-/* Inline text-anchored AI suggestion highlight (CSS Custom Highlight API) */
-::highlight(ps-ai-target) {
+/* Inline text-anchored AI suggestion highlight (CSS Custom Highlight API + ProseMirror Decoration) */
+::highlight(ps-ai-target),
+.ps-ai-inline-highlight {
   background-color: #f5c542;
   color: #14161c;
   text-decoration: underline solid #d97706 2px;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+/* Uniform Markdown rendering for AI Studio responses & notes */
+.ps-ai-md {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  line-height: 1.55;
+  white-space: normal;
+  word-break: break-word;
+}
+.ps-ai-md-p {
+  margin: 0;
+}
+.ps-ai-md-h {
+  margin: 6px 0 2px;
+  font-weight: 700;
+  color: var(--ps-text);
+  line-height: 1.3;
+}
+.ps-ai-md-h1 { font-size: 14.5px; }
+.ps-ai-md-h2 { font-size: 13.8px; }
+.ps-ai-md-h3,
+.ps-ai-md-h4 { font-size: 13px; color: var(--ps-accent); }
+.ps-ai-md-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ps-ai-md-list li {
+  margin: 0;
+}
+.ps-ai-md-quote {
+  margin: 2px 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--ps-accent);
+  background: color-mix(in srgb, var(--ps-accent) 8%, transparent);
+  border-radius: 0 6px 6px 0;
+  color: var(--ps-text-muted);
+}
+.ps-ai-md-quote p {
+  margin: 0;
+}
+.ps-ai-md-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ps-text) 10%, transparent);
+}
+.ps-ai-md-pre {
+  margin: 2px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--ps-bg);
+  border: 1px solid var(--ps-border);
+  overflow-x: auto;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.ps-ai-md-hr {
+  border: none;
+  border-top: 1px solid var(--ps-border);
+  margin: 4px 0;
+}
+.ps-ai-md-table-wrap {
+  overflow-x: auto;
+  margin: 2px 0;
+}
+.ps-ai-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.ps-ai-md-table th,
+.ps-ai-md-table td {
+  padding: 5px 8px;
+  border: 1px solid var(--ps-border);
+  text-align: left;
+}
+.ps-ai-md-table th {
+  background: color-mix(in srgb, var(--ps-text) 6%, transparent);
+  font-weight: 600;
 }
 
 /* Focus mode: keep the writing pane at full brightness and dim surrounding UI chrome */

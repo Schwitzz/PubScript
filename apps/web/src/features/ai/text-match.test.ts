@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { cleanSuggestionNeedle, findFlexibleSpan } from "./text-match.js";
+import { cleanSuggestionNeedle, findAnchoredSpan, findFlexibleSpan } from "./text-match.js";
 
 describe("findFlexibleSpan & cleanSuggestionNeedle", () => {
   it("matches exact phrases and curly quotes", () => {
@@ -46,5 +46,19 @@ describe("findFlexibleSpan & cleanSuggestionNeedle", () => {
 
   it("cleans [Line N]: prefixes and surrounding quotes", () => {
     expect(cleanSuggestionNeedle('[Line 4]: "Hello there"')).toBe("Hello there");
+  });
+
+  it("brackets manually edited phrases using surviving prefixContext and suffixContext", () => {
+    // Author manually rewrote "watched the lighthouse" -> "saw the distant beacon"
+    const editedParagraph =
+      "She pressed her palm against the cold window and saw the distant beacon appear out of the mist.";
+    const match = findAnchoredSpan(editedParagraph, "watched the lighthouse", {
+      prefixContext: "against the cold window and",
+      suffixContext: "appear out of the mist.",
+    });
+    expect(match).not.toBeNull();
+    expect(editedParagraph.slice(match!.index, match!.index + match!.length)).toBe(
+      "saw the distant beacon",
+    );
   });
 });

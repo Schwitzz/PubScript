@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { createServer, type Server as HttpServer } from "node:http";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
@@ -509,6 +509,176 @@ export async function buildApp() {
     } catch (err) {
       return reply.code(500).send({
         error: "save_failed",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  // --- Host-shared settings & host file import (Issue #14) ---
+  const hostSettingsPath = join(sysConfigDir, "host-settings.json");
+  const IMPORTABLE_EXTS = new Set([
+    ".md",
+    ".markdown",
+    ".txt",
+    ".docx",
+    ".epub",
+    ".html",
+    ".htm",
+    ".rtf",
+    ".odt",
+    ".json",
+  ]);
+  const MAX_HOST_IMPORT_BYTES = 25 * 1024 * 1024;
+
+  interface PersistedHostSettings {
+    shareWithClients: boolean;
+    updatedAt: string | null;
+    general?: Record<string, unknown>;
+    ai?: Record<string, unknown>;
+  }
+
+  function loadPersistedHostSettings(): PersistedHostSettings {
+    try {
+      if (existsSync(hostSettingsPath)) {
+        const raw = JSON.parse(readFileSync(hostSettingsPath, "utf8")) as Partial<PersistedHostSettings>;
+        return {
+          shareWithClients: typeof raw.shareWithClients === "boolean" ? raw.shareWithClients : true,
+          updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : null,
+          ...(raw.general && typeof raw.general === "object" ? { general: raw.general } : {}),
+          ...(raw.ai && typeof raw.ai === "object" ? { ai: raw.ai } : {}),
+        };
+      }
+    } catch {
+      /* ignore malformed host settings */
+    }
+    return { shareWithClients: true, updatedAt: null };
+  }
+
+  app.get("/api/system/host-settings", async (req) => {
+    requireAuth(req);
+    const persisted = loadPersistedHostSettings();
+    return {
+      ok: true,
+      shareWithClients: persisted.shareWithClients,
+      updatedAt: persisted.updatedAt,
+      general: persisted.shareWithClients ? (persisted.general ?? null) : null,
+      ai: persisted.shareWithClients ? (persisted.ai ?? null) : null,
+    };
+  });
+
+  app.post("/api/system/host-settings", async (req, reply) => {
+    requireAuth(req);
+    const body = (req.body ?? {}) as Partial<PersistedHostSettings>;
+    const current = loadPersistedHostSettings();
+    const next: PersistedHostSettings = {
+      shareWithClients:
+        typeof body.shareWithClients === "boolean"
+          ? body.shareWithClients
+          : current.shareWithClients,
+      updatedAt: new Date().toISOString(),
+      ...(body.general && typeof body.general === "object"
+        ? { general: body.general }
+        : current.general
+          ? { general: current.general }
+          : {}),
+      ...(body.ai && typeof body.ai === "object"
+        ? { ai: body.ai }
+        : current.ai
+          ? { ai: current.ai }
+          : {}),
+    };
+    try {
+      mkdirSync(sysConfigDir, { recursive: true });
+      writeFileSync(hostSettingsPath, JSON.stringify(next, null, 2), "utf8");
+      return {
+        ok: true,
+        shareWithClients: next.shareWithClients,
+        updatedAt: next.updatedAt,
+      };
+    } catch (err) {
+      return reply.code(500).send({
+        error: "save_host_settings_failed",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  app.get("/api/system/list-files", async (req) => {
+    requireAuth(req);
+    const query = (req.query ?? {}) as { path?: string };
+    const defaultDir = expandTilde(loadPersistedServerSysConfig().projectDirectory);
+    const rawTarget = query.path?.trim()
+      ? expandTilde(query.path.trim())
+      : existsSync(defaultDir)
+        ? defaultDir
+        : homedir();
+    const target = existsSync(rawTarget) ? rawTarget : homedir();
+    const parentPath = dirname(target);
+    const directories: { name: string; path: string }[] = [];
+    const files: { name: string; path: string; size: number; ext: string }[] = [];
+    try {
+      const entries = readdirSync(target, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.name.startsWith(".")) continue;
+        try {
+          const full = join(target, entry.name);
+          const st = statSync(full);
+          if (st.isDirectory()) {
+            directories.push({ name: entry.name, path: full });
+          } else if (st.isFile()) {
+            const ext = extname(entry.name).toLowerCase();
+            if (IMPORTABLE_EXTS.has(ext)) {
+              files.push({ name: entry.name, path: full, size: st.size, ext });
+            }
+          }
+        } catch {
+          /* skip unreadable entry */
+        }
+      }
+      directories.sort((a, b) => a.name.localeCompare(b.name));
+      files.sort((a, b) => a.name.localeCompare(b.name));
+    } catch {
+      /* ignore */
+    }
+    return {
+      ok: true,
+      currentPath: target,
+      parentPath: parentPath !== target ? parentPath : null,
+      homePath: homedir(),
+      directories,
+      files,
+    };
+  });
+
+  app.post("/api/system/read-import-file", async (req, reply) => {
+    requireAuth(req);
+    const body = (req.body ?? {}) as { path?: string };
+    const rawPath = (body.path ?? "").trim();
+    if (!rawPath) {
+      return reply.code(400).send({ error: "missing_path" });
+    }
+    const targetPath = expandTilde(rawPath);
+    if (!existsSync(targetPath)) {
+      return reply.code(404).send({ error: "file_not_found" });
+    }
+    try {
+      const st = statSync(targetPath);
+      if (!st.isFile()) {
+        return reply.code(400).send({ error: "not_a_file" });
+      }
+      if (st.size > MAX_HOST_IMPORT_BYTES) {
+        return reply.code(413).send({ error: "file_too_large" });
+      }
+      const buf = readFileSync(targetPath);
+      return {
+        ok: true,
+        fileName: basename(targetPath),
+        size: st.size,
+        base64Data: buf.toString("base64"),
+      };
+    } catch (err) {
+      return reply.code(500).send({
+        error: "read_failed",
         message: err instanceof Error ? err.message : String(err),
       });
     }

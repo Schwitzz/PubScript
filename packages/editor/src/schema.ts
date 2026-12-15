@@ -31,6 +31,7 @@ import FootnoteInline from "./nodes/FootnoteInline.js";
 import FootnoteArea from "./nodes/FootnoteArea.js";
 import CharacterMention from "./nodes/CharacterMention.js";
 import { MentionAutocomplete } from "./mention.js";
+import { SuggestionPinsExtension } from "./decorations/suggestion-pins.js";
 
 import {
   SCENE_BREAK,
@@ -300,6 +301,7 @@ export const pubScriptExtensions = [
   FootnoteArea,
   CharacterMention,
   MentionAutocomplete,
+  SuggestionPinsExtension,
 ];
 
 /**
