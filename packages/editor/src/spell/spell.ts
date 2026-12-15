@@ -36,11 +36,12 @@ export interface SpellError {
 export type WordChecker = (word: string) => SpellCandidate[] | null;
 
 /**
- * Words are runs of letters with internal apostrophes or hyphens. The unicode
- * flag keeps `matchAll` offsets in code points, matching how spell engines
- * count positions.
+ * Words are runs of letters with internal single apostrophes or hyphens.
+ * Avoids capturing double hyphens (`--`) as one word and strips leading/trailing
+ * apostrophes or hyphens so single-quoted dialogue (`'Hello,'`) and plural
+ * possessives (`characters'`) never produce false positives.
  */
-const WORD_RE = /\p{L}[\p{L}'’-]*/gu;
+const WORD_RE = /\p{L}+(?:['’-]\p{L}+)*/gu;
 
 export interface FindSpellErrorsOptions {
   /** Skip tokens shorter than this many characters (default 2). */

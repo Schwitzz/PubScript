@@ -5,13 +5,14 @@
  * service to the editor, and exposes the resolved issues, counts, and action
  * handlers to the CheckPanel.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Editor } from "@pubscript/editor";
 import type { CheckedIssue } from "@pubscript/editor";
 import { CheckService } from "@pubscript/editor";
 import { HunspellSpellEngine } from "@pubscript/editor";
 import { LanguageToolEngine, LocalGrammarEngine } from "@pubscript/editor";
 import { useSettings } from "../store/settings.js";
+import { useProjectStore } from "../store/project-store.js";
 
 interface UseCheckServiceOptions {
   editor: Editor | null;
@@ -64,6 +65,28 @@ export function useCheckService({ editor }: UseCheckServiceOptions): UseCheckSer
     grammarApiKey,
   } = useSettings();
 
+  const entities = useProjectStore((s) => s.entities);
+  const entityWordsKey = useMemo(() => {
+    const words = new Set<string>();
+    for (const ent of entities) {
+      if ("name" in ent && typeof ent.name === "string") {
+        for (const token of ent.name.match(/\p{L}+(?:['’-]\p{L}+)*/gu) ?? []) {
+          if (token.length >= 2) words.add(token);
+        }
+      }
+      if ("aliases" in ent && Array.isArray(ent.aliases)) {
+        for (const alias of ent.aliases) {
+          if (typeof alias === "string") {
+            for (const token of alias.match(/\p{L}+(?:['’-]\p{L}+)*/gu) ?? []) {
+              if (token.length >= 2) words.add(token);
+            }
+          }
+        }
+      }
+    }
+    return Array.from(words).sort().join("|");
+  }, [entities]);
+
   const serviceRef = useRef<CheckService | null>(null);
   const [issues, setIssues] = useState<CheckedIssue[]>([]);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -79,10 +102,16 @@ export function useCheckService({ editor }: UseCheckServiceOptions): UseCheckSer
     serviceRef.current = null;
     if (!editor) return undefined;
 
-    // Build the spell engine from the bundled English dictionary + saved user words.
+    // Build the spell engine from the bundled English dictionary + saved user words
+    // + project Entity names (Characters, Locations, Factions, Items, Glossary).
     const spellEngine = new HunspellSpellEngine();
     for (const word of dictionaryRef.current) {
       spellEngine.addWord(word);
+    }
+    if (entityWordsKey) {
+      for (const word of entityWordsKey.split("|")) {
+        if (word) spellEngine.addWord(word);
+      }
     }
 
     // Build the grammar engine based on the provider.
@@ -136,6 +165,7 @@ export function useCheckService({ editor }: UseCheckServiceOptions): UseCheckSer
     grammarProvider,
     grammarServerUrl,
     grammarApiKey,
+    entityWordsKey,
   ]);
 
   // Persist the personal dictionary.

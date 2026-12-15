@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { findSpellErrors, type WordChecker } from "./spell.js";
+import { HunspellSpellEngine } from "./hunspell-engine.js";
 
 describe("findSpellErrors", () => {
   const correctWords = new Set([
@@ -72,5 +73,28 @@ describe("findSpellErrors", () => {
     expect(result).toHaveLength(2);
     expect(result[0]!.word).toBe("café");
     expect(result[1]!.word).toBe("résumé");
+  });
+
+  it("strips leading/trailing single quotes and splits double hyphens", () => {
+    expect(findSpellErrors("'hello' world--stop", checker)).toEqual([]);
+  });
+});
+
+describe("HunspellSpellEngine (upgraded 79k dictionary + fiction prose rules)", () => {
+  it("accepts hyphenated compounds, single-quoted dialogue, possessives, and custom entities while still catching real typos", async () => {
+    const engine = new HunspellSpellEngine();
+    engine.addWord("Mara");
+    engine.addWord("Kaelen");
+    try {
+      const clean = await engine.check(
+        "'Hello,' she said. Mara's salt-stiff coat and Kaelen’s half-asleep gaze met at the café--twenty-four steps away.",
+      );
+      expect(clean).toEqual([]);
+
+      const withTypos = await engine.check("She ran across teh salt-stifff pier.");
+      expect(withTypos.map((e) => e.word)).toEqual(["teh", "salt-stifff"]);
+    } finally {
+      engine.dispose();
+    }
   });
 });

@@ -83,18 +83,55 @@ export class HunspellSpellEngine implements SpellEngine {
     this.engine.addWord(clean);
   }
 
+  /** Check whether a single normalized word is accepted by customWords or Hunspell. */
+  private isSingleWordValid(instance: Hunspell, raw: string): boolean {
+    if (!raw) return true;
+    const normalized = raw.includes("’") ? raw.replace(/’/g, "'") : raw;
+    if (
+      this.customWords.has(raw) ||
+      this.customWords.has(normalized) ||
+      this.customWords.has(normalized.toLowerCase())
+    ) {
+      return true;
+    }
+    if (instance.testSpelling(raw) || (normalized !== raw && instance.testSpelling(normalized))) {
+      return true;
+    }
+    // Accept accented loanwords (`café`, `naïve`, `résumé`, `façade`) when the ASCII base is valid
+    const ascii = normalized.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    if (ascii !== normalized && instance.testSpelling(ascii)) {
+      return true;
+    }
+    // Accept possessives (`Mara's`, `lighthouse's`) when the base word is valid
+    if (normalized.endsWith("'s") || normalized.endsWith("'S")) {
+      const base = normalized.slice(0, -2);
+      if (base.length >= 2 && this.isSingleWordValid(instance, base)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   async check(text: string): Promise<SpellError[]> {
     const instance = await this.load();
     if (this.disposed) return [];
     return findSpellErrors(text, (word) => {
       if (!instance || this.disposed) return null;
-      if (this.customWords.has(word) || this.customWords.has(word.toLowerCase())) {
+      if (this.isSingleWordValid(instance, word)) {
         return null;
+      }
+      // Accept hyphenated compounds (`salt-stiff`, `half-asleep`, `twenty-four`)
+      // when every non-empty segment is a valid word (or single-letter prefix like `T-shirt`).
+      if (word.includes("-")) {
+        const parts = word.split("-").filter(Boolean);
+        if (
+          parts.length >= 2 &&
+          parts.every((part) => part.length === 1 || this.isSingleWordValid(instance, part))
+        ) {
+          return null;
+        }
       }
       const normalized = word.includes("’") ? word.replace(/’/g, "'") : word;
-      if (instance.testSpelling(word) || (normalized !== word && instance.testSpelling(normalized))) {
-        return null;
-      }
       return toCandidates(instance.getSpellingSuggestions(normalized));
     });
   }
