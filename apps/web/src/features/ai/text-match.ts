@@ -20,8 +20,8 @@ export function cleanSuggestionNeedle(raw: string): string {
   let s = raw
     .replace(/\r\n?/g, "\n")
     .replace(/^\s*(?:>\s*)+/, "")
-    .replace(/^\s*[*_`]+\s*(?=["“”'‘’A-Za-z0-9\[])/, "")
-    .replace(/^\s*[\[(]?\s*(?:line|para(?:graph)?|¶)\s*\d+\s*[\])]?\s*[:\-–—]?\s*/i, "")
+    .replace(/^\s*[*_`]+\s*(?=["“”'‘’A-Za-z0-9[])/, "")
+    .replace(/^\s*[[(]?\s*(?:line|para(?:graph)?|¶)\s*\d+\s*[\])]?\s*[:\-–—]?\s*/i, "")
     .trim();
 
   // Strip trailing line/paragraph citations like "(Line 2)", "[Line 4]", "— Line 3"
@@ -29,7 +29,7 @@ export function cleanSuggestionNeedle(raw: string): string {
   while (s !== prevCite) {
     prevCite = s;
     s = s
-      .replace(/\s*(?:[-–—]\s*)?[\[(]\s*(?:line|para(?:graph)?|¶)\s*\d+(?:\s*[-–—]\s*\d+)?\s*[\])]\s*$/i, "")
+      .replace(/\s*(?:[-–—]\s*)?[[(]\s*(?:line|para(?:graph)?|¶)\s*\d+(?:\s*[-–—]\s*\d+)?\s*[\])]\s*$/i, "")
       .replace(/\s*[-–—]\s*(?:line|para(?:graph)?)\s*\d+\s*$/i, "")
       .trim();
   }
@@ -53,7 +53,7 @@ export function cleanSuggestionNeedle(raw: string): string {
 
   // Re-strip trailing citations if they were inside/outside quotes
   s = s
-    .replace(/\s*(?:[-–—]\s*)?[\[(]\s*(?:line|para(?:graph)?|¶)\s*\d+(?:\s*[-–—]\s*\d+)?\s*[\])]\s*$/i, "")
+    .replace(/\s*(?:[-–—]\s*)?[[(]\s*(?:line|para(?:graph)?|¶)\s*\d+(?:\s*[-–—]\s*\d+)?\s*[\])]\s*$/i, "")
     .trim();
 
   return s;

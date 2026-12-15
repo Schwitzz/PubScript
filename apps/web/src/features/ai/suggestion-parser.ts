@@ -142,7 +142,7 @@ function cleanReplacementValue(raw: string): string {
   return raw
     .replace(/^\s*[*_`]+\s*/, "")
     .replace(/\s*[*_`]+\s*$/, "")
-    .replace(/^\s*[\[(]?\s*(?:line|para(?:graph)?|¶)\s*\d+\s*[\])]?\s*[:\-–—]?\s*/i, "")
+    .replace(/^\s*[[(]?\s*(?:line|para(?:graph)?|¶)\s*\d+\s*[\])]?\s*[:\-–—]?\s*/i, "")
     .replace(/^["“'`]+|["”'`]+$/g, "")
     .trim();
 }
