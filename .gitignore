@@ -21,6 +21,8 @@ data/
 
 # Tauri / desktop
 desktop/target/
+desktop/windows/PubScript.Desktop/bin/
+desktop/windows/PubScript.Desktop/obj/
 *.deb
 
 # Logs

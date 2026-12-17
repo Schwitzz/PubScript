@@ -22,7 +22,8 @@
     "lint": "pnpm -r run lint",
     "typecheck": "pnpm -r run typecheck",
     "contract": "pnpm --filter @pubscript/core run contract",
-    "package:deb": "bash desktop/build-deb.sh"
+    "package:deb": "bash desktop/build-deb.sh",
+    "package:win": "powershell -ExecutionPolicy Bypass -File desktop/windows/build-installer.ps1"
   },
   "devDependencies": {
     "@eslint/js": "^9.17.0",
