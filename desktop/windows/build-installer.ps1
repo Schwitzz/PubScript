@@ -68,15 +68,16 @@ $esbuildExe = Get-ChildItem -Path (Join-Path $RootDir "node_modules\.pnpm") -Fil
 if (-not $esbuildExe) {
   $esbuildExe = Get-Command esbuild -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
 }
-if (-not $esbuildExe) { throw "Could not find esbuild.exe under node_modules\.pnpm — run 'pnpm install' first." }
+if (-not $esbuildExe) { throw "Could not find esbuild.exe under node_modules/.pnpm. Run pnpm install first." }
 
 $serverOut = Join-Path $StageDir "server\dist\server.mjs"
+$banner = "import { createRequire as __psCreateRequire } from 'node:module'; const require = __psCreateRequire(import.meta.url);"
 & $esbuildExe "server/src/index.ts" `
   --bundle `
   --platform=node `
   --target=node22 `
   --format=esm `
-  "--banner:js=import { createRequire as __psCreateRequire } from 'node:module'; const require = __psCreateRequire(import.meta.url);" `
+  "--banner:js=$banner" `
   "--outfile=$serverOut" `
   --external:better-sqlite3 `
   --external:argon2
