@@ -69,6 +69,7 @@ export function Settings() {
   const s = useSettings();
   const isDesktop = s.hostRuntimeMode === "desktop";
   const canConfigureAI = isAdmin || s.hostAllowLocalAI;
+  const canConfigureServer = isAdmin || isDesktop;
   const set = useSettings((st) => st.set);
   const setTheme = useSettings((st) => st.setTheme);
   const setUIPreset = useSettings((st) => st.setUIPreset);
@@ -275,12 +276,12 @@ export function Settings() {
   }, []);
 
   useEffect(() => {
-    if (!isAdmin && activeTab === "server") {
+    if (!canConfigureServer && activeTab === "server") {
       setActiveTab("appearance");
     } else if (!canConfigureAI && (activeTab === "providers" || activeTab === "agents")) {
       setActiveTab("appearance");
     }
-  }, [isAdmin, canConfigureAI, activeTab]);
+  }, [canConfigureServer, canConfigureAI, activeTab]);
 
   const currentProvider =
     s.aiProviders.find((p) => p.id === selectedProviderId) ?? s.aiProviders[0]!;
@@ -592,7 +593,7 @@ export function Settings() {
               { id: "writing" as const, label: "📁 Projects & Writing", visible: true },
               { id: "providers" as const, label: "🔌 AI Providers", visible: canConfigureAI },
               { id: "agents" as const, label: "🤖 AI Agents", visible: canConfigureAI },
-              { id: "server" as const, label: "🖧 Server & System", visible: isAdmin },
+              { id: "server" as const, label: "🖧 Server & System", visible: canConfigureServer },
               { id: "about" as const, label: "ℹ About", visible: true },
             ]
           )
@@ -1762,8 +1763,8 @@ export function Settings() {
         </div>
       )}
 
-      {/* TAB 4: SERVER & SYSTEM (Admin-only — Issues #20 & #23) */}
-      {activeTab === "server" && isAdmin && (
+      {/* TAB 4: SERVER & SYSTEM (Desktop mode or Admin — Issues #20 & #23) */}
+      {activeTab === "server" && canConfigureServer && (
         <div className="ps-settings-group">
           <h3>Server &amp; System</h3>
 
