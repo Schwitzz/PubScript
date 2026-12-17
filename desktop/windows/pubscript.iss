@@ -31,6 +31,7 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\PubScript.exe
+SetupIconFile=pubscript.ico
 CloseApplications=yes
 
 [Languages]
