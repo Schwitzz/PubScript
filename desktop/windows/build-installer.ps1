@@ -136,8 +136,20 @@ Copy-Item -Recurse -Force (Join-Path $RootDir "server\src\migrations") (Join-Pat
 Copy-Item -Recurse -Force (Join-Path $RootDir "apps\web\dist") (Join-Path $StageDir "apps\web\dist")
 
 Write-Host "==> [4/6] Bundling portable Node.js runtime (runtime/node.exe)..." -ForegroundColor Cyan
-$nodePath = (Get-Command node).Source
-Copy-Item -Force $nodePath (Join-Path $StageDir "runtime\node.exe")
+# Download Node 22 LTS to match the version used for pnpm install and native module compilation
+$nodeVersion = "v22.21.1"
+$nodeZip = Join-Path $env:TEMP "node-$nodeVersion-win-x64.zip"
+$nodeUrl = "https://nodejs.org/dist/$nodeVersion/node-$nodeVersion-win-x64.zip"
+Write-Host "    Downloading Node.js $nodeVersion..."
+Invoke-WebRequest -Uri $nodeUrl -OutFile $nodeZip -UseBasicParsing
+$nodeExtractDir = Join-Path $env:TEMP "node-$nodeVersion-extract"
+if (Test-Path $nodeExtractDir) { Remove-Item -Recurse -Force $nodeExtractDir }
+Expand-Archive -Path $nodeZip -DestinationPath $nodeExtractDir -Force
+$nodeExe = Join-Path $nodeExtractDir "node-$nodeVersion-win-x64\node.exe"
+if (-not (Test-Path $nodeExe)) { throw "Node.js executable not found after extraction" }
+Copy-Item -Force $nodeExe (Join-Path $StageDir "runtime\node.exe")
+Remove-Item -Force $nodeZip -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force $nodeExtractDir -ErrorAction SilentlyContinue
 
 Write-Host "==> [5/6] Publishing native Windows WebView2 desktop shell (PubScript.exe)..." -ForegroundColor Cyan
 $csproj = Join-Path $PSScriptRoot "PubScript.Desktop\PubScript.Desktop.csproj"
