@@ -31,6 +31,7 @@ import { registerRoutes } from "./routes.js";
 import { registerWs } from "./ws.js";
 import { registerAdminRoutes } from "./admin.js";
 import { registerAIProxyRoutes } from "./ai-proxy.js";
+import { registerOidcRoutes } from "./oidc.js";
 
 /** A Fastify error carrying a status code and a serializable payload. */
 export interface HttpError extends Error {
@@ -362,6 +363,63 @@ export async function buildApp() {
     }
   }
 
+  const runtimeMode: "desktop" | "docker" | "web" =
+    process.env.PUBSCRIPT_DESKTOP === "1"
+      ? "desktop"
+      : process.env.PUBSCRIPT_DOCKER === "1" || existsSync("/.dockerenv")
+        ? "docker"
+        : "web";
+
+  const aboutInfo = (() => {
+    let version = process.env.PUBSCRIPT_VERSION || "0.3.4";
+    try {
+      const pkgPath = resolve(dirname(fileURLToPath(import.meta.url)), "../../package.json");
+      if (existsSync(pkgPath)) {
+        const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: string };
+        if (pkg.version) version = pkg.version;
+      }
+    } catch {
+      /* fallback */
+    }
+    let gitSha = process.env.PUBSCRIPT_GIT_SHA || "";
+    let gitBranch = process.env.PUBSCRIPT_GIT_BRANCH || "";
+    if (!gitSha) {
+      try {
+        gitSha = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        }).trim();
+      } catch {
+        gitSha = "unknown";
+      }
+    }
+    if (!gitBranch) {
+      try {
+        gitBranch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        }).trim();
+      } catch {
+        gitBranch = "unknown";
+      }
+    }
+    return {
+      version,
+      gitSha,
+      gitBranch,
+      buildTime: process.env.PUBSCRIPT_BUILD_TIME || new Date().toISOString(),
+      runtimeMode,
+      nodeVersion: process.version,
+    };
+  })();
+
+  app.get("/api/system/about", async () => {
+    return {
+      ok: true,
+      ...aboutInfo,
+    };
+  });
+
   app.get("/api/system/server-config", async (req) => {
     requireAuth(req);
     const persisted = loadPersistedServerSysConfig();
@@ -372,6 +430,7 @@ export async function buildApp() {
       );
     return {
       ok: true,
+      runtimeMode,
       enabled: persisted.enabled,
       host: persisted.host,
       activeHost: activeBindHost || persisted.host,
@@ -393,6 +452,7 @@ export async function buildApp() {
   // LM Studio / OpenAI-compatible / Anthropic / Google endpoints without CORS or
   // remote-localhost errors.
   registerAIProxyRoutes(app);
+  registerOidcRoutes(app, sysConfigDir);
 
   app.post("/api/system/server-config", async (req, reply) => {
     requireAdmin(req);
@@ -532,6 +592,8 @@ export async function buildApp() {
 
   interface PersistedHostSettings {
     shareWithClients: boolean;
+    allowLocalAI: boolean;
+    allowLocalFiles: boolean;
     updatedAt: string | null;
     general?: Record<string, unknown>;
     ai?: Record<string, unknown>;
@@ -543,6 +605,8 @@ export async function buildApp() {
         const raw = JSON.parse(readFileSync(hostSettingsPath, "utf8")) as Partial<PersistedHostSettings>;
         return {
           shareWithClients: typeof raw.shareWithClients === "boolean" ? raw.shareWithClients : true,
+          allowLocalAI: typeof raw.allowLocalAI === "boolean" ? raw.allowLocalAI : false,
+          allowLocalFiles: typeof raw.allowLocalFiles === "boolean" ? raw.allowLocalFiles : false,
           updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : null,
           ...(raw.general && typeof raw.general === "object" ? { general: raw.general } : {}),
           ...(raw.ai && typeof raw.ai === "object" ? { ai: raw.ai } : {}),
@@ -551,7 +615,12 @@ export async function buildApp() {
     } catch {
       /* ignore malformed host settings */
     }
-    return { shareWithClients: true, updatedAt: null };
+    return {
+      shareWithClients: true,
+      allowLocalAI: false,
+      allowLocalFiles: false,
+      updatedAt: null,
+    };
   }
 
   app.get("/api/system/host-settings", async (req) => {
@@ -559,7 +628,10 @@ export async function buildApp() {
     const persisted = loadPersistedHostSettings();
     return {
       ok: true,
+      runtimeMode,
       shareWithClients: persisted.shareWithClients,
+      allowLocalAI: persisted.allowLocalAI,
+      allowLocalFiles: persisted.allowLocalFiles,
       updatedAt: persisted.updatedAt,
       general: persisted.shareWithClients ? (persisted.general ?? null) : null,
       ai: persisted.shareWithClients ? (persisted.ai ?? null) : null,
@@ -567,7 +639,7 @@ export async function buildApp() {
   });
 
   app.post("/api/system/host-settings", async (req, reply) => {
-    requireAuth(req);
+    requireAdmin(req);
     const body = (req.body ?? {}) as Partial<PersistedHostSettings>;
     const current = loadPersistedHostSettings();
     const next: PersistedHostSettings = {
@@ -575,6 +647,14 @@ export async function buildApp() {
         typeof body.shareWithClients === "boolean"
           ? body.shareWithClients
           : current.shareWithClients,
+      allowLocalAI:
+        typeof body.allowLocalAI === "boolean"
+          ? body.allowLocalAI
+          : current.allowLocalAI,
+      allowLocalFiles:
+        typeof body.allowLocalFiles === "boolean"
+          ? body.allowLocalFiles
+          : current.allowLocalFiles,
       updatedAt: new Date().toISOString(),
       ...(body.general && typeof body.general === "object"
         ? { general: body.general }
@@ -592,7 +672,10 @@ export async function buildApp() {
       writeFileSync(hostSettingsPath, JSON.stringify(next, null, 2), "utf8");
       return {
         ok: true,
+        runtimeMode,
         shareWithClients: next.shareWithClients,
+        allowLocalAI: next.allowLocalAI,
+        allowLocalFiles: next.allowLocalFiles,
         updatedAt: next.updatedAt,
       };
     } catch (err) {

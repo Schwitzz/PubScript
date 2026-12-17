@@ -247,6 +247,19 @@
   margin-top: 0.35em;
   margin-bottom: 0.35em;
 }
+/* Centered and right-aligned paragraphs/headings never inherit first-line indent (Issue #17) */
+.ps-editor-writing .ProseMirror > p[data-text-align="center"],
+.ps-editor-writing .ProseMirror > p[data-text-align="right"],
+.ps-editor-writing .ProseMirror > p[style*="text-align: center"],
+.ps-editor-writing .ProseMirror > p[style*="text-align: right"],
+.ps-editor-writing .ProseMirror > h1[data-text-align="center"],
+.ps-editor-writing .ProseMirror > h2[data-text-align="center"],
+.ps-editor-writing .ProseMirror > h3[data-text-align="center"],
+.ps-editor-writing .ProseMirror > h1[style*="text-align: center"],
+.ps-editor-writing .ProseMirror > h2[style*="text-align: center"],
+.ps-editor-writing .ProseMirror > h3[style*="text-align: center"] {
+  text-indent: 0 !important;
+}
 
 /* Line / Paragraph numbers in the editor left gutter (skips blank paragraphs, prints horizontally up to 4 digits — Issue #9.6) */
 .ps-editor-linenumbers .ProseMirror {

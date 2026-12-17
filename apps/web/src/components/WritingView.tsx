@@ -674,12 +674,14 @@ export function WritingView({ onChapterChange }: WritingViewProps) {
 
   const setTextAlign = (align: "left" | "center" | "right" | "justify") => {
     if (!editor) return;
+    const indentPatch =
+      align === "center" || align === "right" ? { textIndent: "0em" } : {};
     editor
       .chain()
       .focus()
-      .updateAttributes("paragraph", { textAlign: align })
-      .updateAttributes("heading", { textAlign: align })
-      .updateAttributes("blockquote", { textAlign: align })
+      .updateAttributes("paragraph", { textAlign: align, ...indentPatch })
+      .updateAttributes("heading", { textAlign: align, ...indentPatch })
+      .updateAttributes("blockquote", { textAlign: align, ...indentPatch })
       .run();
     setToolbarTick((t) => t + 1);
   };

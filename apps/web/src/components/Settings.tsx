@@ -14,6 +14,7 @@ import {
 } from "../store/settings.js";
 import { useProjectStore } from "../store/project-store.js";
 import { api } from "../api.js";
+import { useAuth } from "./AuthGate.js";
 import { DirectoryBrowserModal } from "./DirectoryBrowserModal.js";
 import {
   Select,
@@ -34,7 +35,7 @@ import {
   type ThinkingEffort,
 } from "@pubscript/ai";
 
-type SettingsTab = "appearance" | "writing" | "providers" | "agents" | "server";
+type SettingsTab = "appearance" | "writing" | "providers" | "agents" | "server" | "about";
 
 const ACCENT_PRESETS = [
   "#7c8bf5",
@@ -63,7 +64,11 @@ const TEXT_COLOR_PRESETS = [
 ];
 
 export function Settings() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
   const s = useSettings();
+  const isDesktop = s.hostRuntimeMode === "desktop";
+  const canConfigureAI = isAdmin || s.hostAllowLocalAI;
   const set = useSettings((st) => st.set);
   const setTheme = useSettings((st) => st.setTheme);
   const setUIPreset = useSettings((st) => st.setUIPreset);
@@ -100,23 +105,51 @@ export function Settings() {
   const [savingServerCfg, setSavingServerCfg] = useState<boolean>(false);
   const [syncingHost, setSyncingHost] = useState<boolean>(false);
   const [hostSettingsUpdatedAt, setHostSettingsUpdatedAt] = useState<string | null>(null);
+  const [serverAbout, setServerAbout] = useState<{
+    online: boolean;
+    version?: string;
+    gitSha?: string;
+    gitBranch?: string;
+    buildTime?: string;
+    runtimeMode?: "desktop" | "docker" | "web";
+    nodeVersion?: string;
+  } | null>(null);
 
-  const handlePushHostSettings = async (overrideShare?: boolean) => {
+  const clientBuild =
+    typeof __PUBSCRIPT_BUILD__ !== "undefined"
+      ? __PUBSCRIPT_BUILD__
+      : { version: "0.3.4", gitSha: "dev", gitBranch: "main", buildTime: "" };
+
+  const handlePushHostSettings = async (overrides?: {
+    shareWithClients?: boolean;
+    allowLocalAI?: boolean;
+    allowLocalFiles?: boolean;
+  }) => {
     setSyncingHost(true);
     try {
       const st = useSettings.getState();
-      const share = overrideShare ?? st.shareHostSettingsToClients;
+      const share = overrides?.shareWithClients ?? st.shareHostSettingsToClients;
+      const allowLocalAI = overrides?.allowLocalAI ?? st.hostAllowLocalAI;
+      const allowLocalFiles = overrides?.allowLocalFiles ?? st.hostAllowLocalFiles;
       const res = await api.saveHostSettings(
         {
           shareWithClients: share,
+          allowLocalAI,
+          allowLocalFiles,
           general: extractHostGeneralSettings(st),
           ai: extractHostAISettings(st),
         },
         st.serverPort,
       );
-      if (res.online) {
+      if (res.online && res.ok) {
         setHostSettingsUpdatedAt(res.updatedAt);
-        toast.success("Published current settings to host server");
+        toast.success("Published current settings & policies to host server");
+      } else if (res.status === 403) {
+        toast.warning("Admin permissions are required to publish host settings");
+      } else if (res.status === 401) {
+        toast.warning("Session expired — please sign in again to publish host settings");
+      } else if (res.online && res.error) {
+        toast.warning(`Host server returned an error (${res.error})`);
       } else {
         toast.warning("Host server is offline — could not publish settings");
       }
@@ -134,6 +167,19 @@ export function Settings() {
         toast.warning("Host server is offline — could not fetch host settings");
         return;
       }
+      if (res.status === 401) {
+        toast.warning("Session expired — please sign in again to sync host settings");
+        return;
+      }
+      if (res.error) {
+        toast.warning(`Could not sync host settings (${res.error})`);
+        return;
+      }
+      set({
+        hostAllowLocalAI: res.allowLocalAI,
+        hostAllowLocalFiles: res.allowLocalFiles,
+        ...(res.runtimeMode ? { hostRuntimeMode: res.runtimeMode } : {}),
+      });
       if (!res.shareWithClients) {
         toast.info("Host is not sharing settings with clients (enable 'Pass host settings to clients' on host)");
         return;
@@ -206,13 +252,35 @@ export function Settings() {
           ...(res.webPort ? { webPort: res.webPort } : {}),
           serverStartOnBoot: res.startOnBoot,
           ...(res.projectDirectory ? { projectDirectory: res.projectDirectory } : {}),
+          ...(res.runtimeMode ? { hostRuntimeMode: res.runtimeMode } : {}),
         });
       }
+    });
+    void api.getHostSettings(s.serverPort).then((res) => {
+      if (cancelled || !res.online || res.error) return;
+      setHostSettingsUpdatedAt(res.updatedAt);
+      set({
+        hostAllowLocalAI: res.allowLocalAI,
+        hostAllowLocalFiles: res.allowLocalFiles,
+        ...(res.runtimeMode ? { hostRuntimeMode: res.runtimeMode } : {}),
+      });
+    });
+    void api.getAbout(s.serverPort).then((res) => {
+      if (cancelled) return;
+      setServerAbout(res);
     });
     return () => {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!isAdmin && activeTab === "server") {
+      setActiveTab("appearance");
+    } else if (!canConfigureAI && (activeTab === "providers" || activeTab === "agents")) {
+      setActiveTab("appearance");
+    }
+  }, [isAdmin, canConfigureAI, activeTab]);
 
   const currentProvider =
     s.aiProviders.find((p) => p.id === selectedProviderId) ?? s.aiProviders[0]!;
@@ -520,13 +588,16 @@ export function Settings() {
         >
           {(
             [
-              { id: "appearance", label: "🎨 Appearance & Themes" },
-              { id: "writing", label: "📁 Projects & Writing" },
-              { id: "providers", label: "🔌 AI Providers" },
-              { id: "agents", label: "🤖 AI Agents" },
-              { id: "server", label: "🖧 Server & System" },
-            ] as const
-          ).map((tab) => {
+              { id: "appearance" as const, label: "🎨 Appearance & Themes", visible: true },
+              { id: "writing" as const, label: "📁 Projects & Writing", visible: true },
+              { id: "providers" as const, label: "🔌 AI Providers", visible: canConfigureAI },
+              { id: "agents" as const, label: "🤖 AI Agents", visible: canConfigureAI },
+              { id: "server" as const, label: "🖧 Server & System", visible: isAdmin },
+              { id: "about" as const, label: "ℹ About", visible: true },
+            ]
+          )
+            .filter((tab) => tab.visible)
+            .map((tab) => {
             const isActive = activeTab === tab.id;
             return (
               <button
@@ -800,37 +871,65 @@ export function Settings() {
         <div className="ps-settings-group">
           <h3>Projects &amp; Writing</h3>
 
-          <div className="ps-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
-            <div>
-              <div className="ps-settings-label">Main Project Directory</div>
+          {(isDesktop || isAdmin) && (
+            <div className="ps-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
+              <div>
+                <div className="ps-settings-label">Main Project Directory</div>
+              </div>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <input
+                  type="text"
+                  className="ps-input"
+                  style={{ flex: 1, minWidth: 240, fontFamily: "var(--ps-font-mono)", fontSize: 12.5 }}
+                  value={projectDirDraft}
+                  onChange={(e) => setProjectDirDraft(e.target.value)}
+                  placeholder="~/Documents/PubScript"
+                  aria-label="Main project directory"
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setBrowseProjectDirOpen(true)}
+                >
+                  📁 Browse…
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={savingServerCfg}
+                  onClick={() => void handleSaveProjectDirectory()}
+                >
+                  Save Directory
+                </Button>
+              </div>
             </div>
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <input
-                type="text"
-                className="ps-input"
-                style={{ flex: 1, minWidth: 240, fontFamily: "var(--ps-font-mono)", fontSize: 12.5 }}
-                value={projectDirDraft}
-                onChange={(e) => setProjectDirDraft(e.target.value)}
-                placeholder="~/Documents/PubScript"
-                aria-label="Main project directory"
-              />
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setBrowseProjectDirOpen(true)}
-              >
-                📁 Browse…
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={savingServerCfg}
-                onClick={() => void handleSaveProjectDirectory()}
-              >
-                Save Directory
-              </Button>
+          )}
+
+          {!isAdmin && s.hostAllowLocalFiles && (
+            <div className="ps-settings-row">
+              <div>
+                <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span>Keep Files on Host</span>
+                  <Badge variant={s.keepFilesOnHost ? "success" : "neutral"}>
+                    {s.keepFilesOnHost ? "Host Storage" : "Local Browser Storage"}
+                  </Badge>
+                </div>
+                <div className="ps-settings-desc">
+                  Store manuscripts on the PubScript host server (default), or disable to keep files solely in this browser&apos;s local storage.
+                </div>
+              </div>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={s.keepFilesOnHost}
+                  onChange={(e) => void handleToggleKeepFilesOnHost(e.target.checked)}
+                />
+                <span style={{ fontSize: 13, fontWeight: 600 }}>
+                  {s.keepFilesOnHost ? "Host Files" : "Local Only"}
+                </span>
+              </label>
             </div>
-          </div>
+          )}
 
           <div className="ps-settings-row">
             <div>
@@ -1663,41 +1762,43 @@ export function Settings() {
         </div>
       )}
 
-      {/* TAB 4: SERVER & SYSTEM */}
-      {activeTab === "server" && (
+      {/* TAB 4: SERVER & SYSTEM (Admin-only — Issues #20 & #23) */}
+      {activeTab === "server" && isAdmin && (
         <div className="ps-settings-group">
-          <h3>Server &amp; System Startup</h3>
+          <h3>Server &amp; System</h3>
 
-          <div className="ps-settings-row">
-            <div>
-              <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span>PubScript Server</span>
-                <Badge
-                  variant={!s.serverEnabled ? "neutral" : serverOnline ? "success" : "warning"}
-                >
-                  {!s.serverEnabled
-                    ? "Off (Local Mode)"
-                    : serverOnline
-                      ? `Online · Port ${activeRunningPort ?? s.serverPort}`
-                      : `Standby · Port ${s.serverPort}`}
-                </Badge>
+          {isDesktop && (
+            <div className="ps-settings-row">
+              <div>
+                <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span>PubScript Server</span>
+                  <Badge
+                    variant={!s.serverEnabled ? "neutral" : serverOnline ? "success" : "warning"}
+                  >
+                    {!s.serverEnabled
+                      ? "Off (Local Mode)"
+                      : serverOnline
+                        ? `Online · Port ${activeRunningPort ?? s.serverPort}`
+                        : `Standby · Port ${s.serverPort}`}
+                  </Badge>
+                </div>
+                <div className="ps-settings-desc">
+                  Toggle the PubScript API &amp; SQLite server on or off. When toggled off, PubScript runs in local offline storage mode.
+                </div>
               </div>
-              <div className="ps-settings-desc">
-                Toggle the PubScript API &amp; SQLite server on or off. When toggled off, PubScript runs in local offline storage mode.
-              </div>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={s.serverEnabled}
+                  disabled={savingServerCfg}
+                  onChange={(e) => void handleToggleServerEnabled(e.target.checked)}
+                />
+                <span style={{ fontSize: 13, fontWeight: 600 }}>
+                  {s.serverEnabled ? "Server On" : "Server Off"}
+                </span>
+              </label>
             </div>
-            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={s.serverEnabled}
-                disabled={savingServerCfg}
-                onChange={(e) => void handleToggleServerEnabled(e.target.checked)}
-              />
-              <span style={{ fontSize: 13, fontWeight: 600 }}>
-                {s.serverEnabled ? "Server On" : "Server Off"}
-              </span>
-            </label>
-          </div>
+          )}
 
           <div className="ps-settings-row">
             <div>
@@ -1708,7 +1809,7 @@ export function Settings() {
                 </Badge>
               </div>
               <div className="ps-settings-desc">
-                Store projects, chapters, entities, and revisions on the PubScript host server. Turn off to keep manuscripts solely in this browser&apos;s local storage.
+                Store projects, chapters, entities, and revisions on the PubScript host server (default for Web App). Turn off to keep manuscripts solely in this browser&apos;s local storage.
               </div>
             </div>
             <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
@@ -1728,7 +1829,7 @@ export function Settings() {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
               <div>
                 <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span>Host Settings Sync</span>
+                  <span>Host Settings Sync &amp; Client Policies</span>
                   {hostSettingsUpdatedAt && (
                     <Badge variant="neutral">
                       {`Updated ${new Date(hostSettingsUpdatedAt).toLocaleTimeString()}`}
@@ -1736,7 +1837,7 @@ export function Settings() {
                   )}
                 </div>
                 <div className="ps-settings-desc">
-                  Share this host&apos;s settings with remote/mobile clients, or pull the host&apos;s theme, writing, and AI settings onto this client.
+                  Web clients assume host AI settings and host file storage by default. Publish host defaults here and control whether non-admin users may opt into localized AI or local browser files.
                 </div>
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -1767,11 +1868,41 @@ export function Settings() {
                   onChange={(e) => {
                     const checked = e.target.checked;
                     set({ shareHostSettingsToClients: checked });
-                    void handlePushHostSettings(checked);
+                    void handlePushHostSettings({ shareWithClients: checked });
                   }}
                 />
                 <span>
                   <strong>Pass host settings to clients</strong> — allow connected clients to pull settings published from this host
+                </span>
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13 }}>
+                <input
+                  type="checkbox"
+                  checked={s.hostAllowLocalAI}
+                  disabled={syncingHost}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    set({ hostAllowLocalAI: checked });
+                    void handlePushHostSettings({ allowLocalAI: checked });
+                  }}
+                />
+                <span>
+                  <strong>Allow non-admin users to configure local AI</strong> — when disabled, AI Settings are locked to Admin and all users inherit host AI providers
+                </span>
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13 }}>
+                <input
+                  type="checkbox"
+                  checked={s.hostAllowLocalFiles}
+                  disabled={syncingHost}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    set({ hostAllowLocalFiles: checked });
+                    void handlePushHostSettings({ allowLocalFiles: checked });
+                  }}
+                />
+                <span>
+                  <strong>Allow non-admin users to use local browser files</strong> — when disabled, all users store manuscripts on the host server
                 </span>
               </label>
               <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13 }}>
@@ -1805,7 +1936,21 @@ export function Settings() {
             </div>
           </div>
 
-          {s.uiPreset !== "advanced" ? (
+          {!isDesktop ? (
+            <div className="ps-settings-row">
+              <div>
+                <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span>Host Network &amp; Startup Settings</span>
+                  <Badge variant="neutral">
+                    {s.hostRuntimeMode === "docker" ? "Docker Managed" : "Host Managed"}
+                  </Badge>
+                </div>
+                <div className="ps-settings-desc">
+                  Host bind IP, ports, allowed origins, and system startup are configured via Docker environment variables or the PubScript Desktop app and are hidden in the Web App.
+                </div>
+              </div>
+            </div>
+          ) : s.uiPreset !== "advanced" ? (
             <div className="ps-settings-row">
               <div>
                 <div className="ps-settings-label">Advanced Network &amp; Startup Settings</div>
@@ -2032,6 +2177,115 @@ export function Settings() {
             >
               Reset All Settings
             </Button>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: ABOUT (Issue #22 — Version, Revision ID, Runtime & Control) */}
+      {activeTab === "about" && (
+        <div className="ps-settings-group">
+          <h3>About PubScript</h3>
+
+          <div className="ps-settings-row">
+            <div>
+              <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span>Client Build</span>
+                <Badge variant="accent">{`v${clientBuild.version}`}</Badge>
+                <Badge variant="neutral">{`rev ${clientBuild.gitSha}`}</Badge>
+              </div>
+              <div className="ps-settings-desc">
+                Branch: <code>{clientBuild.gitBranch}</code>
+                {clientBuild.buildTime ? ` · Built ${new Date(clientBuild.buildTime).toLocaleString()}` : ""}
+              </div>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                const info = [
+                  `PubScript Client: v${clientBuild.version} (${clientBuild.gitSha}, ${clientBuild.gitBranch})`,
+                  serverAbout?.online
+                    ? `PubScript Server: v${serverAbout.version ?? "unknown"} (${serverAbout.gitSha ?? "unknown"}, ${serverAbout.runtimeMode ?? "web"}, Node ${serverAbout.nodeVersion ?? ""})`
+                    : "PubScript Server: offline",
+                ].join("\n");
+                void navigator.clipboard?.writeText(info);
+                toast.success("Copied version & revision info to clipboard");
+              }}
+            >
+              Copy Rev Info
+            </Button>
+          </div>
+
+          <div className="ps-settings-row">
+            <div>
+              <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span>Host Server</span>
+                <Badge variant={serverAbout?.online ? "success" : "warning"}>
+                  {serverAbout?.online ? "Online" : "Offline"}
+                </Badge>
+                {serverAbout?.online && serverAbout.version && (
+                  <Badge variant="accent">{`v${serverAbout.version}`}</Badge>
+                )}
+                {serverAbout?.online && serverAbout.gitSha && (
+                  <Badge variant="neutral">{`rev ${serverAbout.gitSha}`}</Badge>
+                )}
+              </div>
+              <div className="ps-settings-desc">
+                {serverAbout?.online ? (
+                  <>
+                    Runtime:{" "}
+                    <strong style={{ textTransform: "capitalize" }}>
+                      {serverAbout.runtimeMode ?? "web"}
+                    </strong>
+                    {serverAbout.nodeVersion ? ` · Node ${serverAbout.nodeVersion}` : ""}
+                    {serverAbout.gitBranch ? ` · Branch ${serverAbout.gitBranch}` : ""}
+                  </>
+                ) : (
+                  "Unable to reach the PubScript host server."
+                )}
+              </div>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                void api.getAbout(s.serverPort).then((res) => {
+                  setServerAbout(res);
+                  toast.info(res.online ? `Server v${res.version} (${res.gitSha}) reachable` : "Server unreachable");
+                });
+              }}
+            >
+              Refresh Status
+            </Button>
+          </div>
+
+          <div className="ps-settings-row">
+            <div>
+              <div className="ps-settings-label">Version Control &amp; Links</div>
+              <div className="ps-settings-desc">
+                Self-hostable, multi-user writing studio for novelists · Licensed under GPL-3.0-only.
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <a
+                href="https://github.com/Schwitzz/PubScript/releases"
+                target="_blank"
+                rel="noreferrer"
+                className="ps-btn ps-btn--secondary ps-btn--sm"
+                style={{ textDecoration: "none" }}
+              >
+                Releases
+              </a>
+              <a
+                href="https://git.abkc.xyz/Schwitz/PubScript/issues"
+                target="_blank"
+                rel="noreferrer"
+                className="ps-btn ps-btn--secondary ps-btn--sm"
+                style={{ textDecoration: "none" }}
+              >
+                Issue Tracker
+              </a>
+            </div>
           </div>
         </div>
       )}

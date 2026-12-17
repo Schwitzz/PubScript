@@ -20,6 +20,7 @@ import { TextStyle } from "@tiptap/extension-text-style";
 import {
   Editor as TipTapEditor,
   Extension,
+  InputRule,
   Mark,
   getSchema,
   mergeAttributes,
@@ -104,7 +105,10 @@ export const TextAlignExtension = Extension.create({
               if (!attributes.textAlign || attributes.textAlign === "left") {
                 return {};
               }
-              return { style: `text-align: ${attributes.textAlign}` };
+              return {
+                style: `text-align: ${attributes.textAlign}`,
+                "data-text-align": attributes.textAlign,
+              };
             },
           },
           lineHeight: {
@@ -248,13 +252,18 @@ export const TextAlignExtension = Extension.create({
           }
         }
 
-        // Split the block normalmente, then ensure the newly created paragraph gets Word/OnlyOffice indentation
+        // Split the block normally, then ensure the newly created paragraph gets Word/OnlyOffice indentation
+        // without ever indenting centered or right-aligned lines (Issue #17).
         const prevIndent = (parent.attrs as { textIndent?: string | null }).textIndent ?? null;
         const wasHeading = parent.type.name === "heading";
         const splitOk = editor.commands.splitBlock();
         if (!splitOk) return false;
 
-        if (preset && preset !== "none") {
+        const nextParent = editor.state.selection.$from.parent;
+        const nextAlign = (nextParent.attrs as { textAlign?: string }).textAlign ?? "left";
+        if (nextAlign === "center" || nextAlign === "right") {
+          editor.commands.updateAttributes("paragraph", { textIndent: "0em" });
+        } else if (preset && preset !== "none") {
           // Clear any explicit "0em" override carried from the previous paragraph so the new paragraph indents automatically
           editor.commands.updateAttributes("paragraph", { textIndent: null });
         } else if (!wasHeading && prevIndent && prevIndent !== "0em") {
@@ -264,6 +273,42 @@ export const TextAlignExtension = Extension.create({
         return true;
       },
     };
+  },
+});
+
+/**
+ * Reliable em-dash (`--` → `—`) input rule (Issue #19).
+ * Works consistently after words, spaces, quotes, and punctuation, while
+ * leaving code blocks and inline code untouched.
+ */
+export const EmDashExtension = Extension.create({
+  name: "emDash",
+  addInputRules() {
+    return [
+      new InputRule({
+        find: /--$/,
+        handler: ({ state, range }) => {
+          const $from = state.doc.resolve(range.from);
+          // Do not replace inside code blocks or inline code marks
+          if ($from.parent.type.spec.code) return null;
+          const codeMark = state.schema.marks.code;
+          if (codeMark && (state.storedMarks ?? $from.marks()).some((m) => m.type === codeMark)) {
+            return null;
+          }
+          // Skip if immediately preceded by another hyphen (e.g. after undoing into ---)
+          if ($from.parentOffset > 0) {
+            const charBefore = $from.parent.textBetween(
+              Math.max(0, $from.parentOffset - 1),
+              $from.parentOffset,
+              "",
+              "",
+            );
+            if (charBefore === "-") return null;
+          }
+          state.tr.insertText("\u2014", range.from, range.to);
+        },
+      }),
+    ];
   },
 });
 
@@ -296,6 +341,7 @@ export const pubScriptExtensions = [
   SuperscriptMark,
   SubscriptMark,
   TextAlignExtension,
+  EmDashExtension,
   SceneBreakNode,
   FootnoteInline,
   FootnoteArea,

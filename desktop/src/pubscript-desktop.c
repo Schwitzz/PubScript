@@ -106,6 +106,7 @@ static void start_embedded_server(int port, const char *data_dir, const char *ap
     setenv("PUBSCRIPT_DB", db_path, 1);
     setenv("PUBSCRIPT_WEB_DIST", web_dist, 1);
     setenv("PUBSCRIPT_ORIGIN", origin_str, 1);
+    setenv("PUBSCRIPT_DESKTOP", "1", 1);
     if (chdir(app_root) != 0) {
       /* ignore */
     }

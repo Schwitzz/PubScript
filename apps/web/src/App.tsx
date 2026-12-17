@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { Routes, Route, useLocation } from "react-router-dom";
 import { Sidebar, Topbar, CommandPalette, SplashScreen } from "./components/index.js";
-import { AuthGate } from "./components/AuthGate.js";
+import { AuthGate, useAuth } from "./components/AuthGate.js";
 import { ExportDialog } from "./features/export/ExportDialog.js";
 import { ImportDialog } from "./features/import/ImportDialog.js";
 import { AISidebar } from "./features/ai/AISidebar.js";
@@ -47,30 +47,48 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(getIsCompactViewport);
 
+  const { user } = useAuth();
   const navCollapsed = useSettings((s) => s.navCollapsed);
   const aiSidebarOpen = useSettings((s) => s.aiSidebarOpen);
   const focusMode = useSettings((s) => s.focusMode);
   const uiPreset = useSettings((s) => s.uiPreset);
   const setSettings = useSettings((s) => s.set);
 
-  // Auto-pull host settings on boot when client sync or Keep Host AI Settings is enabled (Issue #14)
+  // Auto-pull host settings & policies on login/boot (Issues #14, #20, #23)
   useEffect(() => {
     const st = useSettings.getState();
-    if (!st.serverEnabled || (!st.syncHostSettingsOnClient && !st.keepHostAISettings)) return;
+    if (!st.serverEnabled) return;
     let cancelled = false;
+    const isAdmin = user?.role === "admin";
     void api.getHostSettings(st.serverPort).then((res) => {
-      if (cancelled || !res.online || !res.shareWithClients) return;
-      useSettings.getState().applyHostSettingsSnapshot({
+      if (cancelled || !res.online || res.error) return;
+      const policyPatch: Partial<ReturnType<typeof useSettings.getState>> = {
+        hostAllowLocalAI: res.allowLocalAI,
+        hostAllowLocalFiles: res.allowLocalFiles,
+        ...(res.runtimeMode ? { hostRuntimeMode: res.runtimeMode } : {}),
+      };
+      if (!isAdmin) {
+        if (!res.allowLocalAI) policyPatch.keepHostAISettings = true;
+        if (!res.allowLocalFiles) policyPatch.keepFilesOnHost = true;
+      }
+      useSettings.getState().set(policyPatch);
+
+      if (!res.shareWithClients) return;
+      const latest = useSettings.getState();
+      const shouldApplyAI = latest.keepHostAISettings || (!isAdmin && !res.allowLocalAI);
+      const shouldApplyGeneral = latest.syncHostSettingsOnClient;
+      if (!shouldApplyAI && !shouldApplyGeneral) return;
+      latest.applyHostSettingsSnapshot({
         general: res.general,
         ai: res.ai,
-        applyGeneral: st.syncHostSettingsOnClient,
-        applyAI: st.keepHostAISettings,
+        applyGeneral: shouldApplyGeneral,
+        applyAI: shouldApplyAI,
       });
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [user?.id, user?.role]);
 
   // Synchronize responsive drawer mode strictly with CSS @media (max-width: 1024px).
   // This prevents User-Agent sniffing from diverging from viewport width on foldables

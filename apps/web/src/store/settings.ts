@@ -483,11 +483,14 @@ export interface AppSettings {
   webPort: number;
   serverPort: number;
   serverStartOnBoot: boolean;
-  // Host Settings & File Sync (Issue #14)
+  // Host Settings & File Sync (Issue #14, #20, #23)
   shareHostSettingsToClients: boolean;
   syncHostSettingsOnClient: boolean;
   keepHostAISettings: boolean;
   keepFilesOnHost: boolean;
+  hostAllowLocalAI: boolean;
+  hostAllowLocalFiles: boolean;
+  hostRuntimeMode: "desktop" | "docker" | "web";
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -538,11 +541,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   webPort: 5173,
   serverPort: 8081,
   serverStartOnBoot: false,
-  // Host Settings & File Sync (Issue #14)
+  // Host Settings & File Sync (Issue #14, #20, #23)
   shareHostSettingsToClients: true,
-  syncHostSettingsOnClient: false,
-  keepHostAISettings: false,
+  syncHostSettingsOnClient: true,
+  keepHostAISettings: true,
   keepFilesOnHost: true,
+  hostAllowLocalAI: false,
+  hostAllowLocalFiles: false,
+  hostRuntimeMode: "web",
 };
 
 const STORAGE_KEY = "pubscript.settings.v1";

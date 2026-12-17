@@ -57,15 +57,44 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [oidc, setOidc] = useState<{ enabled: boolean; displayName: string }>({
+    enabled: false,
+    displayName: "PocketID",
+  });
 
   const refreshAuth = useCallback(async () => {
     try {
-      const status = await api.authStatus();
+      const [status, oidcCfg] = await Promise.all([
+        api.authStatus(),
+        api.oidcConfig(),
+      ]);
       setInitialized(status.initialized);
       setAuthenticated(status.authenticated);
       setUser(status.user);
+      setOidc(oidcCfg);
     } finally {
       setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const oidcErr = params.get("oidc_error");
+      if (oidcErr) {
+        const messages: Record<string, string> = {
+          account_disabled: "Your account has been disabled by an administrator.",
+          account_not_found: "No PubScript account matches your SSO email (auto-provisioning is disabled).",
+          email_claim_missing: "Your identity provider did not return an email address.",
+          invalid_or_expired_state: "SSO login expired or was already used. Please try again.",
+          token_exchange_failed: "Could not complete SSO token exchange with identity provider.",
+          oidc_discovery_failed: "Could not reach the configured OpenID Connect provider.",
+        };
+        setError(messages[oidcErr] ?? `SSO sign-in failed (${oidcErr})`);
+        params.delete("oidc_error");
+        const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}${window.location.hash}`;
+        window.history.replaceState({}, "", cleanUrl);
+      }
     }
   }, []);
 
@@ -455,6 +484,35 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                   <span>{submitting ? "Signing in…" : "Sign In"}</span>
                 </Button>
               </div>
+
+              {oidc.enabled && (
+                <>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 10,
+                      margin: "12px 0 8px",
+                      fontSize: 11.5,
+                      color: "var(--ps-text-muted)",
+                    }}
+                  >
+                    <div style={{ flex: 1, height: 1, background: "var(--ps-border)" }} />
+                    <span>or continue with SSO</span>
+                    <div style={{ flex: 1, height: 1, background: "var(--ps-border)" }} />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    style={{ width: "100%", padding: "10px 16px", fontWeight: 600 }}
+                    onClick={() => {
+                      window.location.href = "/api/auth/oidc/start";
+                    }}
+                  >
+                    <span>{`🔐 Sign in with ${oidc.displayName}`}</span>
+                  </Button>
+                </>
+              )}
             </form>
           )}
 

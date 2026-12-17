@@ -8,10 +8,25 @@ export function AdminView() {
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   const [audit, setAudit] = useState<AuditLogEntry[]>([]);
-  const [activeTab, setActiveTab] = useState<"users" | "audit">("users");
+  const [activeTab, setActiveTab] = useState<"users" | "audit" | "oidc">("users");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [auditFilter, setAuditFilter] = useState("");
+
+  // OIDC / PocketID SSO config state (Issue #21)
+  const [oidcEnabled, setOidcEnabled] = useState(false);
+  const [oidcDisplayName, setOidcDisplayName] = useState("PocketID");
+  const [oidcIssuerUrl, setOidcIssuerUrl] = useState("");
+  const [oidcClientId, setOidcClientId] = useState("");
+  const [oidcClientSecret, setOidcClientSecret] = useState("");
+  const [oidcHasSecret, setOidcHasSecret] = useState(false);
+  const [oidcScopes, setOidcScopes] = useState("openid profile email");
+  const [oidcAutoProvision, setOidcAutoProvision] = useState(true);
+  const [oidcRedirectUri, setOidcRedirectUri] = useState("");
+  const [oidcDefaultCallbackUrl, setOidcDefaultCallbackUrl] = useState("");
+  const [oidcEnvManaged, setOidcEnvManaged] = useState(false);
+  const [savingOidc, setSavingOidc] = useState(false);
+  const [testingOidc, setTestingOidc] = useState(false);
 
   // Create user modal state
   const [createOpen, setCreateOpen] = useState(false);
@@ -52,6 +67,21 @@ export function AdminView() {
       });
       setUsers(u);
       setAudit(a.items);
+      try {
+        const oidc = await api.adminGetOidc();
+        setOidcEnabled(oidc.enabled);
+        setOidcDisplayName(oidc.displayName);
+        setOidcIssuerUrl(oidc.issuerUrl);
+        setOidcClientId(oidc.clientId);
+        setOidcHasSecret(oidc.hasClientSecret);
+        setOidcScopes(oidc.scopes);
+        setOidcAutoProvision(oidc.autoProvision);
+        setOidcRedirectUri(oidc.redirectUri);
+        setOidcDefaultCallbackUrl(oidc.defaultCallbackUrl);
+        setOidcEnvManaged(oidc.envManaged);
+      } catch {
+        /* ignore if server predates OIDC endpoint */
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load admin data");
     } finally {
@@ -230,6 +260,14 @@ export function AdminView() {
           Audit Log
           <span className="ps-tab-badge">{audit.length}</span>
         </button>
+        <button
+          type="button"
+          className={`ps-tab${activeTab === "oidc" ? " is-active" : ""}`}
+          onClick={() => setActiveTab("oidc")}
+        >
+          SSO / OIDC
+          <span className="ps-tab-badge">{oidcEnabled ? "On" : "Off"}</span>
+        </button>
       </div>
 
       {loading ? (
@@ -373,6 +411,198 @@ export function AdminView() {
                 )}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {activeTab === "oidc" && (
+        <div className="ps-admin-card" style={{ padding: 20 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
+            <div>
+              <h3 style={{ margin: "0 0 4px" }}>OpenID Connect / OAuth 2.0 (PocketID Compatible)</h3>
+              <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                Enable passkey/SSO login via PocketID or any standard OIDC provider using Authorization Code + PKCE (S256).
+              </p>
+            </div>
+            {oidcEnvManaged && (
+              <Badge variant="warning">Environment Variables Active (override UI)</Badge>
+            )}
+          </div>
+
+          <div
+            style={{
+              padding: "10px 12px",
+              marginBottom: 16,
+              borderRadius: 8,
+              background: "var(--ps-surface-2)",
+              border: "1px solid var(--ps-border)",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 8,
+              fontSize: 12.5,
+            }}
+          >
+            <div>
+              <strong>Callback / Redirect URI:</strong>{" "}
+              <code>{oidcRedirectUri || oidcDefaultCallbackUrl || "/api/auth/oidc/callback"}</code>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                const uri = oidcRedirectUri || oidcDefaultCallbackUrl;
+                if (uri) {
+                  void navigator.clipboard?.writeText(uri);
+                  toast.success("Copied OIDC callback URL");
+                }
+              }}
+            >
+              Copy Callback URL
+            </Button>
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 12, maxWidth: 640 }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13.5 }}>
+              <input
+                type="checkbox"
+                checked={oidcEnabled}
+                onChange={(e) => setOidcEnabled(e.target.checked)}
+              />
+              <strong>Enable OpenID Connect SSO on the sign-in screen</strong>
+            </label>
+
+            <Input
+              label="Provider Display Name"
+              value={oidcDisplayName}
+              onChange={(e) => setOidcDisplayName(e.target.value)}
+              placeholder="PocketID"
+            />
+
+            <Input
+              label="Issuer URL"
+              value={oidcIssuerUrl}
+              onChange={(e) => setOidcIssuerUrl(e.target.value)}
+              placeholder="https://id.example.com"
+            />
+
+            <Input
+              label="Client ID"
+              value={oidcClientId}
+              onChange={(e) => setOidcClientId(e.target.value)}
+              placeholder="Paste Client ID from PocketID"
+            />
+
+            <Input
+              label={
+                oidcHasSecret
+                  ? "Client Secret (saved — leave blank to keep current)"
+                  : "Client Secret (optional for PKCE public clients)"
+              }
+              type="password"
+              value={oidcClientSecret}
+              onChange={(e) => setOidcClientSecret(e.target.value)}
+              placeholder={oidcHasSecret ? "••••••••••••" : "Optional client secret"}
+            />
+
+            <Input
+              label="Scopes"
+              value={oidcScopes}
+              onChange={(e) => setOidcScopes(e.target.value)}
+              placeholder="openid profile email"
+            />
+
+            <Input
+              label="Custom Redirect URI Override (optional)"
+              value={oidcRedirectUri}
+              onChange={(e) => setOidcRedirectUri(e.target.value)}
+              placeholder={oidcDefaultCallbackUrl || "https://write.example.com/api/auth/oidc/callback"}
+            />
+
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: 13 }}>
+              <input
+                type="checkbox"
+                checked={oidcAutoProvision}
+                onChange={(e) => setOidcAutoProvision(e.target.checked)}
+              />
+              <span>
+                <strong>Auto-provision new users</strong> — automatically create an Author account on first SSO login (existing accounts are matched by email)
+              </span>
+            </label>
+
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+              <Button
+                variant="primary"
+                disabled={savingOidc}
+                onClick={() => {
+                  setSavingOidc(true);
+                  void api
+                    .adminUpdateOidc({
+                      enabled: oidcEnabled,
+                      displayName: oidcDisplayName,
+                      issuerUrl: oidcIssuerUrl,
+                      clientId: oidcClientId,
+                      ...(oidcClientSecret ? { clientSecret: oidcClientSecret } : {}),
+                      scopes: oidcScopes,
+                      autoProvision: oidcAutoProvision,
+                      redirectUri: oidcRedirectUri,
+                    })
+                    .then((res) => {
+                      setOidcHasSecret(res.hasClientSecret);
+                      setOidcClientSecret("");
+                      toast.success("Saved OIDC SSO configuration");
+                    })
+                    .catch((e) => {
+                      toast.error(e instanceof Error ? e.message : "Failed to save OIDC settings");
+                    })
+                    .finally(() => setSavingOidc(false));
+                }}
+              >
+                {savingOidc ? "Saving…" : "Save OIDC Settings"}
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={testingOidc || !oidcIssuerUrl.trim()}
+                onClick={() => {
+                  setTestingOidc(true);
+                  void api
+                    .adminTestOidc(oidcIssuerUrl.trim())
+                    .then((res) => {
+                      if (res.ok) {
+                        toast.success(`Discovered OIDC issuer: ${res.issuer}`);
+                      } else {
+                        toast.error(res.error || "Discovery failed");
+                      }
+                    })
+                    .catch((e) => {
+                      toast.error(e instanceof Error ? e.message : "OIDC discovery failed");
+                    })
+                    .finally(() => setTestingOidc(false));
+                }}
+              >
+                {testingOidc ? "Testing…" : "Test OIDC Discovery"}
+              </Button>
+              {oidcHasSecret && (
+                <Button
+                  variant="ghost"
+                  disabled={savingOidc}
+                  onClick={() => {
+                    setSavingOidc(true);
+                    void api
+                      .adminUpdateOidc({ clearClientSecret: true })
+                      .then(() => {
+                        setOidcHasSecret(false);
+                        setOidcClientSecret("");
+                        toast.info("Cleared saved OIDC client secret");
+                      })
+                      .finally(() => setSavingOidc(false));
+                  }}
+                >
+                  Clear Secret
+                </Button>
+              )}
+            </div>
           </div>
         </div>
       )}

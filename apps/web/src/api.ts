@@ -613,6 +613,7 @@ export const api = {
     activeWebPort?: number;
     startOnBoot: boolean;
     projectDirectory?: string;
+    runtimeMode?: "desktop" | "docker" | "web";
   }> => {
     const endpoints = buildHostEndpoints("/api/system/server-config", portHint);
     for (const url of endpoints) {
@@ -634,6 +635,7 @@ export const api = {
             activeWebPort?: number;
             startOnBoot: boolean;
             projectDirectory?: string;
+            runtimeMode?: "desktop" | "docker" | "web";
           };
           return {
             online: true,
@@ -647,6 +649,7 @@ export const api = {
             ...(data.activeWebPort !== undefined ? { activeWebPort: data.activeWebPort } : {}),
             startOnBoot: data.startOnBoot,
             ...(data.projectDirectory ? { projectDirectory: data.projectDirectory } : {}),
+            ...(data.runtimeMode ? { runtimeMode: data.runtimeMode } : {}),
           };
         }
       } catch {
@@ -834,16 +837,18 @@ export const api = {
     return { savedOnServer: false };
   },
 
-  getHostSettings: async (
+  getAbout: async (
     portHint?: number,
   ): Promise<{
     online: boolean;
-    shareWithClients: boolean;
-    updatedAt: string | null;
-    general: Record<string, unknown> | null;
-    ai: Record<string, unknown> | null;
+    version?: string;
+    gitSha?: string;
+    gitBranch?: string;
+    buildTime?: string;
+    runtimeMode?: "desktop" | "docker" | "web";
+    nodeVersion?: string;
   }> => {
-    const endpoints = buildHostEndpoints("/api/system/host-settings", portHint);
+    const endpoints = buildHostEndpoints("/api/system/about", portHint);
     for (const url of endpoints) {
       try {
         const res = await fetch(url, {
@@ -853,26 +858,90 @@ export const api = {
         const ct = res.headers.get("content-type") ?? "";
         if (res.ok && ct.includes("application/json")) {
           const data = (await res.json()) as {
+            version?: string;
+            gitSha?: string;
+            gitBranch?: string;
+            buildTime?: string;
+            runtimeMode?: "desktop" | "docker" | "web";
+            nodeVersion?: string;
+          };
+          return { online: true, ...data };
+        }
+      } catch {
+        /* try next */
+      }
+    }
+    return { online: false };
+  },
+
+  getHostSettings: async (
+    portHint?: number,
+  ): Promise<{
+    online: boolean;
+    status?: number;
+    error?: string;
+    runtimeMode?: "desktop" | "docker" | "web";
+    shareWithClients: boolean;
+    allowLocalAI: boolean;
+    allowLocalFiles: boolean;
+    updatedAt: string | null;
+    general: Record<string, unknown> | null;
+    ai: Record<string, unknown> | null;
+  }> => {
+    const endpoints = buildHostEndpoints("/api/system/host-settings", portHint);
+    let lastHttpError: { status: number; error: string } | null = null;
+    for (const url of endpoints) {
+      try {
+        const res = await fetch(url, {
+          credentials: "include",
+          headers: authHeaders(),
+        });
+        const ct = res.headers.get("content-type") ?? "";
+        if (res.ok && ct.includes("application/json")) {
+          const data = (await res.json()) as {
+            runtimeMode?: "desktop" | "docker" | "web";
             shareWithClients?: boolean;
+            allowLocalAI?: boolean;
+            allowLocalFiles?: boolean;
             updatedAt?: string | null;
             general?: Record<string, unknown> | null;
             ai?: Record<string, unknown> | null;
           };
           return {
             online: true,
+            status: res.status,
+            ...(data.runtimeMode ? { runtimeMode: data.runtimeMode } : {}),
             shareWithClients: data.shareWithClients ?? true,
+            allowLocalAI: data.allowLocalAI ?? false,
+            allowLocalFiles: data.allowLocalFiles ?? false,
             updatedAt: data.updatedAt ?? null,
             general: data.general ?? null,
             ai: data.ai ?? null,
           };
+        }
+        if (ct.includes("application/json")) {
+          let errCode = `http_${res.status}`;
+          try {
+            const body = (await res.json()) as { error?: string; message?: string };
+            errCode = body.error || body.message || errCode;
+          } catch {
+            /* ignore */
+          }
+          lastHttpError = { status: res.status, error: errCode };
+          if (res.status === 401 || res.status === 403) {
+            break;
+          }
         }
       } catch {
         /* try next */
       }
     }
     return {
-      online: false,
+      online: lastHttpError !== null,
+      ...(lastHttpError ? { status: lastHttpError.status, error: lastHttpError.error } : {}),
       shareWithClients: false,
+      allowLocalAI: false,
+      allowLocalFiles: false,
       updatedAt: null,
       general: null,
       ai: null,
@@ -882,12 +951,21 @@ export const api = {
   saveHostSettings: async (
     payload: {
       shareWithClients?: boolean;
+      allowLocalAI?: boolean;
+      allowLocalFiles?: boolean;
       general?: Record<string, unknown>;
       ai?: Record<string, unknown>;
     },
     portHint?: number,
-  ): Promise<{ online: boolean; updatedAt: string | null }> => {
+  ): Promise<{
+    online: boolean;
+    ok?: boolean;
+    status?: number;
+    error?: string;
+    updatedAt: string | null;
+  }> => {
     const endpoints = buildHostEndpoints("/api/system/host-settings", portHint);
+    let lastHttpError: { status: number; error: string } | null = null;
     for (const url of endpoints) {
       try {
         const res = await fetch(url, {
@@ -900,14 +978,32 @@ export const api = {
         if (res.ok && ct.includes("application/json")) {
           const data = (await res.json()) as { ok?: boolean; updatedAt?: string | null };
           if (data.ok) {
-            return { online: true, updatedAt: data.updatedAt ?? null };
+            return { online: true, ok: true, status: res.status, updatedAt: data.updatedAt ?? null };
+          }
+        }
+        if (ct.includes("application/json")) {
+          let errCode = `http_${res.status}`;
+          try {
+            const body = (await res.json()) as { error?: string; message?: string };
+            errCode = body.error || body.message || errCode;
+          } catch {
+            /* ignore */
+          }
+          lastHttpError = { status: res.status, error: errCode };
+          if (res.status === 401 || res.status === 403) {
+            break;
           }
         }
       } catch {
         /* try next */
       }
     }
-    return { online: false, updatedAt: null };
+    return {
+      online: lastHttpError !== null,
+      ok: false,
+      ...(lastHttpError ? { status: lastHttpError.status, error: lastHttpError.error } : {}),
+      updatedAt: null,
+    };
   },
 
   listHostFiles: async (
@@ -999,4 +1095,70 @@ export const api = {
     }
     return { ok: false, error: "Could not reach host server to read file." };
   },
+
+  oidcConfig: async (): Promise<{ enabled: boolean; displayName: string }> => {
+    try {
+      const res = await fetch(`${BASE}/api/auth/oidc/config`, { credentials: "include" });
+      if (res.ok) {
+        return (await res.json()) as { enabled: boolean; displayName: string };
+      }
+    } catch {
+      /* ignore */
+    }
+    return { enabled: false, displayName: "PocketID" };
+  },
+
+  adminGetOidc: () =>
+    request<{
+      enabled: boolean;
+      displayName: string;
+      issuerUrl: string;
+      clientId: string;
+      hasClientSecret: boolean;
+      scopes: string;
+      autoProvision: boolean;
+      redirectUri: string;
+      defaultCallbackUrl: string;
+      envManaged: boolean;
+    }>("/api/admin/oidc"),
+
+  adminUpdateOidc: (payload: {
+    enabled?: boolean;
+    displayName?: string;
+    issuerUrl?: string;
+    clientId?: string;
+    clientSecret?: string;
+    clearClientSecret?: boolean;
+    scopes?: string;
+    autoProvision?: boolean;
+    redirectUri?: string;
+  }) =>
+    request<{
+      ok: boolean;
+      enabled: boolean;
+      displayName: string;
+      issuerUrl: string;
+      clientId: string;
+      hasClientSecret: boolean;
+      scopes: string;
+      autoProvision: boolean;
+      redirectUri: string;
+      envManaged: boolean;
+    }>("/api/admin/oidc", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  adminTestOidc: (issuerUrl?: string) =>
+    request<{
+      ok: boolean;
+      issuer?: string;
+      authorizationEndpoint?: string;
+      tokenEndpoint?: string;
+      userinfoEndpoint?: string | null;
+      error?: string;
+    }>("/api/admin/oidc/test", {
+      method: "POST",
+      body: JSON.stringify(issuerUrl ? { issuerUrl } : {}),
+    }),
 };

@@ -1,3 +1,4 @@
+import { createServer as createHttpServer } from "node:http";
 import { describe, it, expect, afterEach } from "vitest";
 process.env.PUBSCRIPT_DB = ":memory:";
 import { buildApp } from "./index.js";
@@ -455,6 +456,166 @@ describe("Host settings sync & host file import (Issue #14)", () => {
       );
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
+      await app.close();
+    }
+  });
+
+  it("enforces admin lock on host-settings policies, serves /api/system/about, and completes OIDC PKCE login (Issues #20, #21, #22, #23)", async () => {
+    const app = await buildApp();
+    let mockOidcPort = 0;
+    let capturedNonce = "";
+    const mockIdp = createHttpServer((req, res) => {
+      const url = new URL(req.url ?? "/", `http://127.0.0.1:${mockOidcPort}`);
+      if (url.pathname === "/.well-known/openid-configuration") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            issuer: `http://127.0.0.1:${mockOidcPort}`,
+            authorization_endpoint: `http://127.0.0.1:${mockOidcPort}/authorize`,
+            token_endpoint: `http://127.0.0.1:${mockOidcPort}/token`,
+            userinfo_endpoint: `http://127.0.0.1:${mockOidcPort}/userinfo`,
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/token" && req.method === "POST") {
+        const payload = Buffer.from(
+          JSON.stringify({
+            sub: "pocket-123",
+            email: "pocket.writer@example.com",
+            name: "Pocket Writer",
+            nonce: capturedNonce,
+          }),
+        ).toString("base64url");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            access_token: "mock-access-token",
+            id_token: `eyJhbGciOiJub25lIn0.${payload}.sig`,
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/userinfo") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            sub: "pocket-123",
+            email: "pocket.writer@example.com",
+            name: "Pocket Writer",
+          }),
+        );
+        return;
+      }
+      res.writeHead(404).end();
+    });
+
+    await new Promise<void>((resolve) => {
+      mockIdp.listen(0, "127.0.0.1", () => {
+        const addr = mockIdp.address();
+        mockOidcPort = typeof addr === "object" && addr ? addr.port : 0;
+        resolve();
+      });
+    });
+
+    try {
+      const bootRes = await app.inject({ method: "POST", url: "/api/auth/bootstrap-admin" });
+      const { token: adminToken } = bootRes.json() as { token: string };
+      const adminAuth = { authorization: `Bearer ${adminToken}` };
+
+      // 1. About endpoint (#22)
+      const aboutRes = await app.inject({ method: "GET", url: "/api/system/about" });
+      expect(aboutRes.statusCode).toBe(200);
+      const about = aboutRes.json() as { ok: boolean; version: string; gitSha: string; runtimeMode: string };
+      expect(about.ok).toBe(true);
+      expect(about.version).toBeTruthy();
+      expect(about.gitSha).toBeTruthy();
+      expect(["desktop", "docker", "web"]).toContain(about.runtimeMode);
+
+      // 2. Host settings policies locked behind Admin (#20, #23)
+      const authorCreate = await app.inject({
+        method: "POST",
+        url: "/api/admin/users",
+        headers: adminAuth,
+        payload: {
+          email: "regular.author@example.com",
+          password: "author-password-123",
+          displayName: "Regular Author",
+          role: "author",
+        },
+      });
+      expect(authorCreate.statusCode).toBe(200);
+
+      const authorLogin = await app.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { email: "regular.author@example.com", password: "author-password-123" },
+      });
+      const { token: authorToken } = authorLogin.json() as { token: string };
+      const authorAuth = { authorization: `Bearer ${authorToken}` };
+
+      const forbiddenSave = await app.inject({
+        method: "POST",
+        url: "/api/system/host-settings",
+        headers: authorAuth,
+        payload: { allowLocalAI: true },
+      });
+      expect(forbiddenSave.statusCode).toBe(403);
+
+      const adminSave = await app.inject({
+        method: "POST",
+        url: "/api/system/host-settings",
+        headers: adminAuth,
+        payload: { shareWithClients: true, allowLocalAI: false, allowLocalFiles: true },
+      });
+      expect(adminSave.statusCode).toBe(200);
+
+      const authorRead = await app.inject({
+        method: "GET",
+        url: "/api/system/host-settings",
+        headers: authorAuth,
+      });
+      expect(authorRead.statusCode).toBe(200);
+      expect(authorRead.json().allowLocalAI).toBe(false);
+      expect(authorRead.json().allowLocalFiles).toBe(true);
+
+      // 3. OIDC / PocketID flow (#21)
+      const putOidc = await app.inject({
+        method: "PUT",
+        url: "/api/admin/oidc",
+        headers: adminAuth,
+        payload: {
+          enabled: true,
+          displayName: "PocketID",
+          issuerUrl: `http://127.0.0.1:${mockOidcPort}`,
+          clientId: "pubscript-client",
+          autoProvision: true,
+        },
+      });
+      expect(putOidc.statusCode).toBe(200);
+
+      const pubCfg = await app.inject({ method: "GET", url: "/api/auth/oidc/config" });
+      expect(pubCfg.statusCode).toBe(200);
+      expect(pubCfg.json()).toEqual({ enabled: true, displayName: "PocketID" });
+
+      const startRes = await app.inject({ method: "GET", url: "/api/auth/oidc/start" });
+      expect(startRes.statusCode).toBe(302);
+      const loc = new URL(String(startRes.headers.location));
+      expect(loc.searchParams.get("code_challenge_method")).toBe("S256");
+      const state = loc.searchParams.get("state")!;
+      capturedNonce = loc.searchParams.get("nonce")!;
+      expect(state).toBeTruthy();
+
+      const cbRes = await app.inject({
+        method: "GET",
+        url: `/api/auth/oidc/callback?code=mock-code&state=${encodeURIComponent(state)}`,
+      });
+      expect(cbRes.statusCode).toBe(302);
+      expect(cbRes.headers.location).toBe("/");
+      const setCookie = String(cbRes.headers["set-cookie"] ?? "");
+      expect(setCookie).toContain("ps_session=");
+    } finally {
+      await new Promise<void>((resolve) => mockIdp.close(() => resolve()));
       await app.close();
     }
   });
