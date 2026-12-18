@@ -1,4 +1,4 @@
-name: Release (.deb)
+name: Release (.deb & Windows .exe)
 
 on:
   push:
@@ -153,3 +153,76 @@ jobs:
           fi
           echo "Uploaded ${DEB_NAME} to release ${TAG_NAME}:"
           cat /tmp/asset.json
+
+  build-and-release-windows:
+    if: github.server_url == 'https://github.com'
+    needs: build-and-release-deb
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Ensure Inno Setup is installed
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Resolve release version and tag
+        id: meta
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          if ($env:INPUT_TAG) {
+            $tag = $env:INPUT_TAG
+          } elseif ($env:REF_TYPE -eq "tag") {
+            $tag = $env:REF_NAME
+          } else {
+            $tag = "v$($pkg.version)"
+          }
+          $ver = $tag -replace '^v', ''
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "exe_name=PubScript-Setup-$ver-x64.exe" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Resolved tag=$tag, version=$ver"
+
+      - name: Build Windows installer (.exe)
+        shell: pwsh
+        env:
+          PUBSCRIPT_VERSION: ${{ steps.meta.outputs.version }}
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File desktop/windows/build-installer.ps1 -Version $env:PUBSCRIPT_VERSION
+
+      - name: Upload Windows installer to GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.meta.outputs.tag }}
+          EXE_NAME: ${{ steps.meta.outputs.exe_name }}
+        run: |
+          $exePath = Join-Path "dist" $env:EXE_NAME
+          if (-not (Test-Path $exePath)) { throw "Missing installer at $exePath" }
+          gh release upload $env:TAG_NAME $exePath --clobber
+          Write-Host "Uploaded $env:EXE_NAME to release $env:TAG_NAME"
