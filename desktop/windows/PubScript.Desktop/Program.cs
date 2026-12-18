@@ -15,7 +15,7 @@ internal static class Program
     {
         if (args.Any(a => a is "--version" or "-v"))
         {
-            var ver = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "0.3.5";
+            var ver = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "0.4.0";
             Console.WriteLine($"PubScript Desktop {ver}");
             return;
         }

@@ -54,36 +54,38 @@ export default function App() {
   const uiPreset = useSettings((s) => s.uiPreset);
   const setSettings = useSettings((s) => s.set);
 
-  // Auto-pull host settings & policies on login/boot (Issues #14, #20, #23)
+  // Enforce host-first defaults in Web App and pull host AI providers on login
   useEffect(() => {
     const st = useSettings.getState();
     if (!st.serverEnabled) return;
     let cancelled = false;
-    const isAdmin = user?.role === "admin";
+    const isLocalhost =
+      typeof window !== "undefined" &&
+      (window.location.hostname === "localhost" ||
+        window.location.hostname === "127.0.0.1" ||
+        window.location.hostname === "::1" ||
+        window.location.hostname === "[::1]" ||
+        window.location.hostname === "0.0.0.0");
+
+    if (!isLocalhost && (!st.keepFilesOnHost || !st.keepHostAISettings)) {
+      useSettings.getState().set({
+        keepFilesOnHost: true,
+        keepHostAISettings: true,
+      });
+    }
+
     void api.getHostSettings(st.serverPort).then((res) => {
       if (cancelled || !res.online || res.error) return;
-      const policyPatch: Partial<ReturnType<typeof useSettings.getState>> = {
-        hostAllowLocalAI: res.allowLocalAI,
-        hostAllowLocalFiles: res.allowLocalFiles,
-        ...(res.runtimeMode ? { hostRuntimeMode: res.runtimeMode } : {}),
-      };
-      if (!isAdmin) {
-        if (!res.allowLocalAI) policyPatch.keepHostAISettings = true;
-        if (!res.allowLocalFiles) policyPatch.keepFilesOnHost = true;
+      if (res.runtimeMode) {
+        useSettings.getState().set({ hostRuntimeMode: res.runtimeMode });
       }
-      useSettings.getState().set(policyPatch);
-
-      if (!res.shareWithClients) return;
-      const latest = useSettings.getState();
-      const shouldApplyAI = latest.keepHostAISettings || (!isAdmin && !res.allowLocalAI);
-      const shouldApplyGeneral = latest.syncHostSettingsOnClient;
-      if (!shouldApplyAI && !shouldApplyGeneral) return;
-      latest.applyHostSettingsSnapshot({
-        general: res.general,
-        ai: res.ai,
-        applyGeneral: shouldApplyGeneral,
-        applyAI: shouldApplyAI,
-      });
+      if (!isLocalhost && res.ai) {
+        useSettings.getState().applyHostSettingsSnapshot({
+          ai: res.ai,
+          applyGeneral: false,
+          applyAI: true,
+        });
+      }
     });
     return () => {
       cancelled = true;

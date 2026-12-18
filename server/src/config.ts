@@ -23,7 +23,7 @@ function readPackageVersion(): string {
   } catch {
     /* fallback */
   }
-  return "0.3.5";
+  return "0.4.0";
 }
 
 function env(key: string, fallback: string): string {

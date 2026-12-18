@@ -11,6 +11,7 @@ import "./styles/whiteboard.css";
 import "./styles/export.css";
 import "./styles/splash.css";
 import "./styles/check.css";
+import "./styles/settings.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
