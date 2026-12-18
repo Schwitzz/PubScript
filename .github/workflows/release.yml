@@ -85,7 +85,7 @@ jobs:
           test -f "$DEB_PATH"
 
           AUTH="Authorization: token ${TOKEN}"
-          BASE="${API_URL}/repos/${REPO}"
+          export BASE="${API_URL}/repos/${REPO}"
 
           # Check if a release for this tag already exists
           REL_HTTP="$(curl -s -o /tmp/rel.json -w "%{http_code}" -H "$AUTH" "${BASE}/releases/tags/${TAG_NAME}")"
@@ -93,16 +93,24 @@ jobs:
             RELEASE_ID="$(node -p "JSON.parse(require('node:fs').readFileSync('/tmp/rel.json','utf8')).id")"
             echo "Using existing release id=${RELEASE_ID} for tag ${TAG_NAME}"
 
-            # Remove any existing asset with the same filename so re-runs stay clean
-            EXISTING_ASSET_IDS="$(node -e "
+            # Remove any existing asset with the same filename so re-runs stay clean.
+            # GitHub's asset delete URL is /releases/assets/{id} (provided in asset.url);
+            # Gitea uses /releases/{release_id}/assets/{id}.
+            EXISTING_DELETE_URLS="$(node -e "
               const rel = JSON.parse(require('node:fs').readFileSync('/tmp/rel.json','utf8'));
               for (const a of rel.assets || []) {
-                if (a.name === process.env.DEB_NAME) console.log(a.id);
+                if (a.name === process.env.DEB_NAME) {
+                  if (a.url && a.url.includes('/releases/assets/')) {
+                    console.log(a.url);
+                  } else {
+                    console.log(process.env.BASE + '/releases/' + rel.id + '/assets/' + a.id);
+                  }
+                }
               }
             ")"
-            for AID in $EXISTING_ASSET_IDS; do
-              echo "Deleting previous asset id=${AID} (${DEB_NAME})"
-              curl -fsSL -X DELETE -H "$AUTH" "${BASE}/releases/${RELEASE_ID}/assets/${AID}" >/dev/null
+            for DEL_URL in $EXISTING_DELETE_URLS; do
+              echo "Deleting previous asset (${DEL_URL})"
+              curl -fsSL -X DELETE -H "$AUTH" "$DEL_URL" >/dev/null || true
             done
           else
             TAG_BODY="$(git tag -l --format='%(contents)' "${TAG_NAME}" | sed '/^[[:space:]]*$/d' || true)"
