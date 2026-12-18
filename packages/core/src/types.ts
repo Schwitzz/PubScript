@@ -193,8 +193,12 @@ export interface FlowEdge {
   id: string;
   source: string;
   target: string;
+  sourceHandle?: string;
+  targetHandle?: string;
   type: "leads-to" | "contrasts" | "causes" | "custom";
   label?: string;
+  color?: string;
+  lineStyle?: "solid" | "dashed" | "dotted";
 }
 
 export interface Board {
