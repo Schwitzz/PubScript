@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net.Sockets;
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -14,7 +15,7 @@ internal static class Program
     {
         if (args.Any(a => a is "--version" or "-v"))
         {
-            var ver = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "0.3.4";
+            var ver = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "0.3.5";
             Console.WriteLine($"PubScript Desktop {ver}");
             return;
         }
@@ -22,6 +23,29 @@ internal static class Program
         ApplicationConfiguration.Initialize();
 
         var port = DefaultPort;
+        try
+        {
+            var cfgPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                ".config",
+                "pubscript",
+                "server.json"
+            );
+            if (File.Exists(cfgPath))
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(cfgPath));
+                if (doc.RootElement.TryGetProperty("port", out var portProp) &&
+                    portProp.TryGetInt32(out var cfgPort) &&
+                    cfgPort >= 1024 && cfgPort <= 65535)
+                {
+                    port = cfgPort;
+                }
+            }
+        }
+        catch
+        {
+            // ignore malformed server.json
+        }
         var envPort = Environment.GetEnvironmentVariable("PUBSCRIPT_DESKTOP_PORT");
         if (int.TryParse(envPort, out var parsed) && parsed >= 1024 && parsed <= 65535)
         {

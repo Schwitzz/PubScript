@@ -193,10 +193,15 @@ function appendLocalAudit(action: string, detail: Record<string, unknown>, userI
 function buildHostEndpoints(path: string, portHint?: number): string[] {
   const list = [path];
   if (portHint && typeof window !== "undefined" && window.location) {
-    const host = window.location.hostname || "localhost";
-    const proto = window.location.protocol === "https:" ? "https:" : "http:";
-    if (String(portHint) !== window.location.port) {
-      list.push(`${proto}//${host}:${portHint}${path}`);
+    const host = (window.location.hostname || "").toLowerCase();
+    const isLoopback =
+      host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+    if (
+      isLoopback &&
+      window.location.protocol === "http:" &&
+      String(portHint) !== window.location.port
+    ) {
+      list.push(`http://${host}:${portHint}${path}`);
     }
   }
   return list;
@@ -603,6 +608,9 @@ export const api = {
 
   getServerConfig: async (portHint?: number): Promise<{
     online: boolean;
+    ok?: boolean;
+    status?: number;
+    error?: string;
     enabled: boolean;
     host?: string;
     activeHost?: string;
@@ -616,6 +624,7 @@ export const api = {
     runtimeMode?: "desktop" | "docker" | "web";
   }> => {
     const endpoints = buildHostEndpoints("/api/system/server-config", portHint);
+    let lastHttpError: { status: number; error: string } | null = null;
     for (const url of endpoints) {
       try {
         const res = await fetch(url, {
@@ -639,6 +648,8 @@ export const api = {
           };
           return {
             online: true,
+            ok: true,
+            status: res.status,
             enabled: data.enabled,
             ...(data.host ? { host: data.host } : {}),
             ...(data.activeHost ? { activeHost: data.activeHost } : {}),
@@ -652,12 +663,27 @@ export const api = {
             ...(data.runtimeMode ? { runtimeMode: data.runtimeMode } : {}),
           };
         }
+        if (ct.includes("application/json")) {
+          let errCode = `http_${res.status}`;
+          try {
+            const body = (await res.json()) as { error?: string; message?: string };
+            errCode = body.error || body.message || errCode;
+          } catch {
+            /* ignore */
+          }
+          lastHttpError = { status: res.status, error: errCode };
+          if (res.status === 401 || res.status === 403) {
+            break;
+          }
+        }
       } catch {
         /* try next endpoint */
       }
     }
     return {
-      online: false,
+      online: lastHttpError !== null,
+      ok: false,
+      ...(lastHttpError ? { status: lastHttpError.status, error: lastHttpError.error } : {}),
       enabled: true,
       host: "127.0.0.1",
       allowedHosts: "localhost, 127.0.0.1",
@@ -680,6 +706,9 @@ export const api = {
     portHint?: number,
   ): Promise<{
     online: boolean;
+    ok?: boolean;
+    status?: number;
+    error?: string;
     enabled: boolean;
     host?: string;
     activeHost?: string;
@@ -692,6 +721,7 @@ export const api = {
     projectDirectory?: string;
   }> => {
     const endpoints = buildHostEndpoints("/api/system/server-config", portHint);
+    let lastHttpError: { status: number; error: string } | null = null;
     for (const url of endpoints) {
       try {
         const res = await fetch(url, {
@@ -716,6 +746,8 @@ export const api = {
           };
           return {
             online: true,
+            ok: true,
+            status: res.status,
             enabled: data.enabled,
             ...(data.host ? { host: data.host } : {}),
             ...(data.activeHost ? { activeHost: data.activeHost } : {}),
@@ -728,12 +760,27 @@ export const api = {
             ...(data.projectDirectory ? { projectDirectory: data.projectDirectory } : {}),
           };
         }
+        if (ct.includes("application/json")) {
+          let errCode = `http_${res.status}`;
+          try {
+            const body = (await res.json()) as { error?: string; message?: string };
+            errCode = body.error || body.message || errCode;
+          } catch {
+            /* ignore */
+          }
+          lastHttpError = { status: res.status, error: errCode };
+          if (res.status === 401 || res.status === 403) {
+            break;
+          }
+        }
       } catch {
         /* try next endpoint */
       }
     }
     return {
-      online: false,
+      online: lastHttpError !== null,
+      ok: false,
+      ...(lastHttpError ? { status: lastHttpError.status, error: lastHttpError.error } : {}),
       enabled: patch.enabled ?? true,
       ...(patch.host ? { host: patch.host } : {}),
       ...(patch.allowedHosts ? { allowedHosts: patch.allowedHosts } : {}),
@@ -841,6 +888,8 @@ export const api = {
     portHint?: number,
   ): Promise<{
     online: boolean;
+    status?: number;
+    error?: string;
     version?: string;
     gitSha?: string;
     gitBranch?: string;
@@ -849,6 +898,7 @@ export const api = {
     nodeVersion?: string;
   }> => {
     const endpoints = buildHostEndpoints("/api/system/about", portHint);
+    let lastHttpError: { status: number; error: string } | null = null;
     for (const url of endpoints) {
       try {
         const res = await fetch(url, {
@@ -865,11 +915,46 @@ export const api = {
             runtimeMode?: "desktop" | "docker" | "web";
             nodeVersion?: string;
           };
-          return { online: true, ...data };
+          return { online: true, status: res.status, ...data };
+        }
+        // Older server builds may not expose /api/system/about — fall back to /api/health
+        if (res.status === 404) {
+          const healthUrl = url.replace("/api/system/about", "/api/health");
+          try {
+            const hRes = await fetch(healthUrl, {
+              credentials: "include",
+              headers: authHeaders(),
+            });
+            const hCt = hRes.headers.get("content-type") ?? "";
+            if (hRes.ok && hCt.includes("application/json")) {
+              const hData = (await hRes.json()) as { ok?: boolean; version?: string };
+              return {
+                online: true,
+                status: hRes.status,
+                ...(hData.version ? { version: hData.version } : {}),
+              };
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+        if (ct.includes("application/json")) {
+          let errCode = `http_${res.status}`;
+          try {
+            const body = (await res.json()) as { error?: string; message?: string };
+            errCode = body.error || body.message || errCode;
+          } catch {
+            /* ignore */
+          }
+          lastHttpError = { status: res.status, error: errCode };
+          if (res.status === 403) break;
         }
       } catch {
         /* try next */
       }
+    }
+    if (lastHttpError) {
+      return { online: true, status: lastHttpError.status, error: lastHttpError.error };
     }
     return { online: false };
   },

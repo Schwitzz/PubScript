@@ -1,4 +1,7 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 process.env.PUBSCRIPT_DB = ":memory:";
 import { buildApp } from "./index.js";
@@ -617,6 +620,80 @@ describe("Host settings sync & host file import (Issue #14)", () => {
     } finally {
       await new Promise<void>((resolve) => mockIdp.close(() => resolve()));
       await app.close();
+    }
+  });
+
+  it("allows external hosts by default in Docker mode and allows loopback server-config writes in Desktop mode", async () => {
+    const prevDocker = process.env.PUBSCRIPT_DOCKER;
+    const prevDesktop = process.env.PUBSCRIPT_DESKTOP;
+    const prevCfgDir = process.env.PUBSCRIPT_CONFIG_DIR;
+    const tempCfg = mkdtempSync(join(tmpdir(), "pubscript-cfg-mode-test-"));
+
+    try {
+      process.env.PUBSCRIPT_CONFIG_DIR = tempCfg;
+      process.env.PUBSCRIPT_DOCKER = "1";
+      delete process.env.PUBSCRIPT_DESKTOP;
+
+      const dockerApp = await buildApp();
+      try {
+        const res = await dockerApp.inject({
+          method: "GET",
+          url: "/api/system/about",
+          headers: { host: "write.example.com" },
+        });
+        expect(res.statusCode).toBe(200);
+        expect(res.json().runtimeMode).toBe("docker");
+      } finally {
+        await dockerApp.close();
+      }
+
+      delete process.env.PUBSCRIPT_DOCKER;
+      process.env.PUBSCRIPT_DESKTOP = "1";
+      const desktopApp = await buildApp();
+      try {
+        const boot = await desktopApp.inject({
+          method: "POST",
+          url: "/api/auth/bootstrap-admin",
+        });
+        const { token: adminToken } = boot.json() as { token: string };
+
+        await desktopApp.inject({
+          method: "POST",
+          url: "/api/admin/users",
+          headers: { authorization: `Bearer ${adminToken}` },
+          payload: {
+            email: "desktop.author@example.com",
+            password: "desktop-password-123",
+            displayName: "Desktop Author",
+            role: "author",
+          },
+        });
+        const login = await desktopApp.inject({
+          method: "POST",
+          url: "/api/auth/login",
+          payload: { email: "desktop.author@example.com", password: "desktop-password-123" },
+        });
+        const { token: authorToken } = login.json() as { token: string };
+
+        const saveRes = await desktopApp.inject({
+          method: "POST",
+          url: "/api/system/server-config",
+          headers: { authorization: `Bearer ${authorToken}` },
+          payload: { enabled: true },
+        });
+        expect(saveRes.statusCode).toBe(200);
+        expect(saveRes.json().ok).toBe(true);
+      } finally {
+        await desktopApp.close();
+      }
+    } finally {
+      if (prevDocker === undefined) delete process.env.PUBSCRIPT_DOCKER;
+      else process.env.PUBSCRIPT_DOCKER = prevDocker;
+      if (prevDesktop === undefined) delete process.env.PUBSCRIPT_DESKTOP;
+      else process.env.PUBSCRIPT_DESKTOP = prevDesktop;
+      if (prevCfgDir === undefined) delete process.env.PUBSCRIPT_CONFIG_DIR;
+      else process.env.PUBSCRIPT_CONFIG_DIR = prevCfgDir;
+      rmSync(tempCfg, { recursive: true, force: true });
     }
   });
 });

@@ -5,9 +5,26 @@
  * defaults so the server and desktop app share the same canonical user data
  * directory (`~/.local/share/pubscript/pubscript.sqlite`).
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+function readPackageVersion(): string {
+  try {
+    const here = dirname(fileURLToPath(import.meta.url));
+    for (const rel of ["../../package.json", "../package.json"]) {
+      const candidate = resolve(here, rel);
+      if (existsSync(candidate)) {
+        const pkg = JSON.parse(readFileSync(candidate, "utf8")) as { version?: string };
+        if (pkg.version) return pkg.version;
+      }
+    }
+  } catch {
+    /* fallback */
+  }
+  return "0.3.5";
+}
 
 function env(key: string, fallback: string): string {
   const value = process.env[key];
@@ -54,5 +71,5 @@ export const config: ServerConfig = {
   origin: env("PUBSCRIPT_ORIGIN", "http://localhost:5173"),
   adminEmail: env("PUBSCRIPT_ADMIN_EMAIL", "admin@pubscript.local"),
   tokenTtl: envInt("PUBSCRIPT_TOKEN_TTL", 60 * 60 * 24 * 30),
-  version: env("PUBSCRIPT_VERSION", "0.3.4"),
+  version: env("PUBSCRIPT_VERSION", readPackageVersion()),
 };

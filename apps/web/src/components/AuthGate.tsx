@@ -111,14 +111,22 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (authenticated) {
       void useProjectStore.getState().init();
-      void api.getServerConfig().then((cfg) => {
-        if (cfg.online && cfg.projectDirectory) {
+      const portHint = useSettings.getState().serverPort;
+      void api.getServerConfig(portHint).then((cfg) => {
+        if (cfg.online && cfg.ok) {
           useSettings.getState().set({
-            projectDirectory: cfg.projectDirectory,
+            ...(cfg.projectDirectory ? { projectDirectory: cfg.projectDirectory } : {}),
             ...(cfg.host ? { serverHost: cfg.host } : {}),
             ...(cfg.allowedHosts ? { allowedHosts: cfg.allowedHosts } : {}),
             ...(cfg.port ? { serverPort: cfg.port } : {}),
             ...(cfg.webPort ? { webPort: cfg.webPort } : {}),
+            ...(cfg.runtimeMode ? { hostRuntimeMode: cfg.runtimeMode } : {}),
+          });
+        } else {
+          void api.getAbout(portHint).then((about) => {
+            if (about.online && about.runtimeMode) {
+              useSettings.getState().set({ hostRuntimeMode: about.runtimeMode });
+            }
           });
         }
       });

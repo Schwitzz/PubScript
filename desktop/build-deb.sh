@@ -148,10 +148,29 @@ fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
 fi
-# Stop any stale background server from a previous package build so systemd
-# (Restart=on-failure / Restart=always) or the next desktop launch starts the
-# freshly installed /opt/pubscript server and asset bundle.
-pkill -9 -f "/opt/pubscript/server/dist/server.mjs" >/dev/null 2>&1 || true
+# Stop any stale background PubScript server (whether started from /opt/pubscript
+# or a previous workspace/package path) and reload/restart user systemd units so
+# the freshly installed /opt/pubscript server and web bundle take over immediately.
+pkill -9 -if "pubscript.*server/dist/server\.mjs" >/dev/null 2>&1 || true
+
+for uid_dir in /run/user/*; do
+  [ -d "$uid_dir" ] || continue
+  uid="$(basename "$uid_dir")"
+  user_name="$(getent passwd "$uid" | cut -d: -f1)"
+  user_home="$(getent passwd "$uid" | cut -d: -f6)"
+  [ -n "$user_name" ] && [ -n "$user_home" ] || continue
+  unit_file="$user_home/.config/systemd/user/pubscript-server.service"
+  if [ -f "$unit_file" ]; then
+    # Ensure upgraded unit points to /opt/pubscript and sets PUBSCRIPT_DESKTOP=1
+    sed -i 's|^ExecStart=.*|ExecStart=/usr/bin/node /opt/pubscript/server/dist/server.mjs|' "$unit_file" || true
+    if ! grep -q '^Environment=PUBSCRIPT_DESKTOP=1' "$unit_file"; then
+      sed -i '/^Environment=PUBSCRIPT_WEB_DIST=/a Environment=PUBSCRIPT_DESKTOP=1' "$unit_file" || true
+    fi
+    if [ -S "$uid_dir/bus" ]; then
+      su -s /bin/sh "$user_name" -c "XDG_RUNTIME_DIR='$uid_dir' DBUS_SESSION_BUS_ADDRESS='unix:path=$uid_dir/bus' systemctl --user daemon-reload && XDG_RUNTIME_DIR='$uid_dir' DBUS_SESSION_BUS_ADDRESS='unix:path=$uid_dir/bus' systemctl --user restart pubscript-server.service" >/dev/null 2>&1 || true
+    fi
+  fi
+done
 exit 0
 EOF
 chmod 0755 "$STAGE_DIR/DEBIAN/postinst"

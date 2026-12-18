@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer, type Server as HttpServer } from "node:http";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
@@ -90,11 +90,29 @@ export async function buildApp() {
     };
   });
 
-  const sysConfigDir = join(homedir(), ".config", "pubscript");
+  const runtimeMode: "desktop" | "docker" | "web" =
+    process.env.PUBSCRIPT_DOCKER === "1" || existsSync("/.dockerenv")
+      ? "docker"
+      : process.env.PUBSCRIPT_DESKTOP === "1" ||
+          (process.env.PUBSCRIPT_WEB_DIST ?? "").startsWith("/opt/pubscript") ||
+          (process.argv[1] ?? "").includes("/opt/pubscript/")
+        ? "desktop"
+        : "web";
+
+  const isIsolatedConfig = Boolean(process.env.PUBSCRIPT_CONFIG_DIR || process.env.VITEST);
+  const sysConfigDir =
+    process.env.PUBSCRIPT_CONFIG_DIR ||
+    (process.env.VITEST
+      ? join(tmpdir(), `pubscript-test-config-${process.pid}`)
+      : join(homedir(), ".config", "pubscript"));
   const sysConfigPath = join(sysConfigDir, "server.json");
-  const autostartDir = join(homedir(), ".config", "autostart");
+  const autostartDir = isIsolatedConfig
+    ? join(sysConfigDir, "autostart")
+    : join(homedir(), ".config", "autostart");
   const autostartDesktopPath = join(autostartDir, "pubscript-server.desktop");
-  const systemdUserDir = join(homedir(), ".config", "systemd", "user");
+  const systemdUserDir = isIsolatedConfig
+    ? join(sysConfigDir, "systemd", "user")
+    : join(homedir(), ".config", "systemd", "user");
   const systemdServicePath = join(systemdUserDir, "pubscript-server.service");
 
   const defaultProjectDir = join(homedir(), "Documents", "PubScript");
@@ -172,14 +190,32 @@ export async function buildApp() {
     );
   }
 
+  function defaultAllowedHosts(): string {
+    const fromEnv = process.env.PUBSCRIPT_ALLOWED_HOSTS?.trim();
+    if (fromEnv) return fromEnv;
+    if (runtimeMode === "docker") return "*";
+    const originHost = extractHostname(process.env.PUBSCRIPT_ORIGIN ?? "");
+    if (
+      originHost &&
+      originHost !== "localhost" &&
+      originHost !== "127.0.0.1" &&
+      originHost !== "::1" &&
+      originHost !== "[::1]"
+    ) {
+      return `localhost, 127.0.0.1, ${originHost}`;
+    }
+    return "localhost, 127.0.0.1";
+  }
+
   function loadPersistedServerSysConfig(): PersistedServerSysConfig {
+    const fallbackAllowed = defaultAllowedHosts();
     try {
       if (existsSync(sysConfigPath)) {
         const raw = JSON.parse(readFileSync(sysConfigPath, "utf8")) as Partial<PersistedServerSysConfig>;
         const allowedHosts =
           typeof raw.allowedHosts === "string" && raw.allowedHosts.trim()
             ? raw.allowedHosts.trim()
-            : "localhost, 127.0.0.1";
+            : fallbackAllowed;
         const rawHost =
           typeof raw.host === "string" && raw.host.trim()
             ? raw.host.trim()
@@ -214,8 +250,8 @@ export async function buildApp() {
     }
     return {
       enabled: true,
-      host: "127.0.0.1",
-      allowedHosts: "localhost, 127.0.0.1",
+      host: runtimeMode === "docker" ? "0.0.0.0" : "127.0.0.1",
+      allowedHosts: fallbackAllowed,
       port: config.port,
       webPort: 5173,
       startOnBoot: existsSync(autostartDesktopPath) || existsSync(systemdServicePath),
@@ -295,8 +331,8 @@ export async function buildApp() {
       const optServerEntry = "/opt/pubscript/server/dist/server.mjs";
       const localServerEntry = resolve(dirname(fileURLToPath(import.meta.url)), "index.ts");
       const execCmd = existsSync(optServerEntry)
-        ? `/usr/bin/env PORT=${cfg.port} PUBSCRIPT_DB=${dbFile} PUBSCRIPT_WEB_DIST=/opt/pubscript/apps/web/dist node ${optServerEntry}`
-        : `/usr/bin/env PORT=${cfg.port} PUBSCRIPT_DB=${dbFile} node --import tsx ${localServerEntry}`;
+        ? `/usr/bin/env PORT=${cfg.port} PUBSCRIPT_DB=${dbFile} PUBSCRIPT_WEB_DIST=/opt/pubscript/apps/web/dist PUBSCRIPT_DESKTOP=1 node ${optServerEntry}`
+        : `/usr/bin/env PORT=${cfg.port} PUBSCRIPT_DB=${dbFile} PUBSCRIPT_DESKTOP=1 node --import tsx ${localServerEntry}`;
 
       if (cfg.startOnBoot) {
         mkdirSync(autostartDir, { recursive: true });
@@ -325,6 +361,7 @@ export async function buildApp() {
           `Environment=PORT=${cfg.port}`,
           `Environment=PUBSCRIPT_DB=${dbFile}`,
           "Environment=PUBSCRIPT_WEB_DIST=/opt/pubscript/apps/web/dist",
+          "Environment=PUBSCRIPT_DESKTOP=1",
           `ExecStart=${existsSync(optServerEntry) ? `/usr/bin/node ${optServerEntry}` : `/usr/bin/node --import tsx ${localServerEntry}`}`,
           "Restart=always",
           "RestartSec=2",
@@ -334,24 +371,28 @@ export async function buildApp() {
           "",
         ].join("\n");
         writeFileSync(systemdServicePath, serviceContent, "utf8");
-        try {
-          execFileSync("systemctl", ["--user", "daemon-reload"], { stdio: "ignore" });
-          execFileSync("systemctl", ["--user", "enable", "pubscript-server.service"], {
-            stdio: "ignore",
-          });
-        } catch {
-          /* systemctl --user optional when XDG autostart is used */
+        if (!isIsolatedConfig) {
+          try {
+            execFileSync("systemctl", ["--user", "daemon-reload"], { stdio: "ignore" });
+            execFileSync("systemctl", ["--user", "enable", "pubscript-server.service"], {
+              stdio: "ignore",
+            });
+          } catch {
+            /* systemctl --user optional when XDG autostart is used */
+          }
         }
       } else {
         if (existsSync(autostartDesktopPath)) {
           rmSync(autostartDesktopPath, { force: true });
         }
-        try {
-          execFileSync("systemctl", ["--user", "disable", "pubscript-server.service"], {
-            stdio: "ignore",
-          });
-        } catch {
-          /* ignore */
+        if (!isIsolatedConfig) {
+          try {
+            execFileSync("systemctl", ["--user", "disable", "pubscript-server.service"], {
+              stdio: "ignore",
+            });
+          } catch {
+            /* ignore */
+          }
         }
         if (existsSync(systemdServicePath)) {
           rmSync(systemdServicePath, { force: true });
@@ -363,15 +404,8 @@ export async function buildApp() {
     }
   }
 
-  const runtimeMode: "desktop" | "docker" | "web" =
-    process.env.PUBSCRIPT_DESKTOP === "1"
-      ? "desktop"
-      : process.env.PUBSCRIPT_DOCKER === "1" || existsSync("/.dockerenv")
-        ? "docker"
-        : "web";
-
   const aboutInfo = (() => {
-    let version = process.env.PUBSCRIPT_VERSION || "0.3.4";
+    let version = process.env.PUBSCRIPT_VERSION || config.version;
     try {
       const pkgPath = resolve(dirname(fileURLToPath(import.meta.url)), "../../package.json");
       if (existsSync(pkgPath)) {
@@ -455,7 +489,13 @@ export async function buildApp() {
   registerOidcRoutes(app, sysConfigDir);
 
   app.post("/api/system/server-config", async (req, reply) => {
-    requireAdmin(req);
+    const ip = req.ip ?? "";
+    const isLoopback = ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
+    if (runtimeMode === "desktop" && isLoopback) {
+      requireAuth(req);
+    } else {
+      requireAdmin(req);
+    }
     const body = (req.body ?? {}) as Partial<PersistedServerSysConfig>;
     const current = loadPersistedServerSysConfig();
     const nextPort =

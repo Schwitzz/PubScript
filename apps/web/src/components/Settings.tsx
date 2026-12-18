@@ -67,14 +67,18 @@ export function Settings() {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
   const s = useSettings();
-  const isDesktop = s.hostRuntimeMode === "desktop";
+  const isDocker = s.hostRuntimeMode === "docker";
   const canConfigureAI = isAdmin || s.hostAllowLocalAI;
-  // Desktop mode OR localhost access (for .deb/Windows installs where server might not be reachable yet)
-  const isLocalhost = typeof window !== "undefined" && 
-    (window.location.hostname === "localhost" || 
-     window.location.hostname === "127.0.0.1" || 
-     window.location.hostname === "0.0.0.0");
-  const canConfigureServer = isAdmin || isDesktop || isLocalhost;
+  // Localhost access (Desktop .deb/Windows app or local host browser, excluding Docker)
+  const isLocalhost =
+    typeof window !== "undefined" &&
+    (window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1" ||
+      window.location.hostname === "::1" ||
+      window.location.hostname === "[::1]" ||
+      window.location.hostname === "0.0.0.0");
+  const canConfigureHostNetwork = !isDocker && isLocalhost;
+  const canConfigureServer = isAdmin || canConfigureHostNetwork;
   const set = useSettings((st) => st.set);
   const setTheme = useSettings((st) => st.setTheme);
   const setUIPreset = useSettings((st) => st.setUIPreset);
@@ -105,6 +109,7 @@ export function Settings() {
   );
   const [browseProjectDirOpen, setBrowseProjectDirOpen] = useState<boolean>(false);
   const [serverOnline, setServerOnline] = useState<boolean>(false);
+  const [serverAuthError, setServerAuthError] = useState<string | null>(null);
   const [activeRunningHost, setActiveRunningHost] = useState<string>(s.serverHost || "127.0.0.1");
   const [activeRunningPort, setActiveRunningPort] = useState<number | null>(null);
   const [activeRunningWebPort, setActiveRunningWebPort] = useState<number | null>(null);
@@ -113,6 +118,8 @@ export function Settings() {
   const [hostSettingsUpdatedAt, setHostSettingsUpdatedAt] = useState<string | null>(null);
   const [serverAbout, setServerAbout] = useState<{
     online: boolean;
+    status?: number;
+    error?: string;
     version?: string;
     gitSha?: string;
     gitBranch?: string;
@@ -124,7 +131,7 @@ export function Settings() {
   const clientBuild =
     typeof __PUBSCRIPT_BUILD__ !== "undefined"
       ? __PUBSCRIPT_BUILD__
-      : { version: "0.3.4", gitSha: "dev", gitBranch: "main", buildTime: "" };
+      : { version: "0.3.5", gitSha: "dev", gitBranch: "main", buildTime: "" };
 
   const handlePushHostSettings = async (overrides?: {
     shareWithClients?: boolean;
@@ -232,53 +239,78 @@ export function Settings() {
     }
   };
 
+  const refreshServerStatus = async (showToast = false) => {
+    const portHint = useSettings.getState().serverPort;
+    const [cfgRes, hostRes, aboutRes] = await Promise.all([
+      api.getServerConfig(portHint),
+      api.getHostSettings(portHint),
+      api.getAbout(portHint),
+    ]);
+
+    setServerAbout(aboutRes);
+    const reachable = cfgRes.online || aboutRes.online || hostRes.online;
+    setServerOnline(reachable);
+
+    if (cfgRes.online && cfgRes.ok) {
+      setServerAuthError(null);
+      setActiveRunningHost(cfgRes.activeHost ?? cfgRes.host ?? useSettings.getState().serverHost);
+      setActiveRunningPort(cfgRes.activePort ?? cfgRes.port);
+      setActiveRunningWebPort(cfgRes.activeWebPort ?? cfgRes.webPort ?? useSettings.getState().webPort);
+      if (cfgRes.host) setHostDraft(cfgRes.host);
+      if (cfgRes.allowedHosts) setAllowedHostsDraft(cfgRes.allowedHosts);
+      setPortDraft(String(cfgRes.port));
+      if (cfgRes.webPort) setWebPortDraft(String(cfgRes.webPort));
+      if (cfgRes.projectDirectory) setProjectDirDraft(cfgRes.projectDirectory);
+      set({
+        serverEnabled: cfgRes.enabled,
+        ...(cfgRes.host ? { serverHost: cfgRes.host } : {}),
+        ...(cfgRes.allowedHosts ? { allowedHosts: cfgRes.allowedHosts } : {}),
+        serverPort: cfgRes.port,
+        ...(cfgRes.webPort ? { webPort: cfgRes.webPort } : {}),
+        serverStartOnBoot: cfgRes.startOnBoot,
+        ...(cfgRes.projectDirectory ? { projectDirectory: cfgRes.projectDirectory } : {}),
+        ...(cfgRes.runtimeMode ? { hostRuntimeMode: cfgRes.runtimeMode } : {}),
+      });
+    } else if (cfgRes.online && cfgRes.status === 401) {
+      setServerAuthError("Session not authenticated with host server — please sign out and sign in again.");
+    } else if (cfgRes.online && cfgRes.error) {
+      setServerAuthError(`Host server returned ${cfgRes.error} (HTTP ${cfgRes.status ?? ""}).`);
+    } else {
+      setServerAuthError(null);
+    }
+
+    if (hostRes.online && !hostRes.error) {
+      setHostSettingsUpdatedAt(hostRes.updatedAt);
+      set({
+        hostAllowLocalAI: hostRes.allowLocalAI,
+        hostAllowLocalFiles: hostRes.allowLocalFiles,
+        ...(hostRes.runtimeMode ? { hostRuntimeMode: hostRes.runtimeMode } : {}),
+      });
+    } else if (aboutRes.online && aboutRes.runtimeMode) {
+      set({ hostRuntimeMode: aboutRes.runtimeMode });
+    }
+
+    if (showToast) {
+      if (reachable) {
+        const verLabel = aboutRes.version ? `v${aboutRes.version}` : "online";
+        const shaLabel = aboutRes.gitSha ? ` (${aboutRes.gitSha})` : "";
+        toast.info(`Host server ${verLabel}${shaLabel} reachable`);
+      } else {
+        toast.warning("Host server unreachable");
+      }
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
-    void api.getServerConfig(s.serverPort).then((res) => {
+    void (async () => {
       if (cancelled) return;
-      setServerOnline(res.online);
-      setActiveRunningHost(res.activeHost ?? res.host ?? s.serverHost);
-      setActiveRunningPort(res.activePort ?? res.port);
-      setActiveRunningWebPort(res.activeWebPort ?? res.webPort ?? s.webPort);
-      if (res.online) {
-        if (res.host) setHostDraft(res.host);
-        if (res.allowedHosts) setAllowedHostsDraft(res.allowedHosts);
-        setPortDraft(String(res.port));
-        if (res.webPort) {
-          setWebPortDraft(String(res.webPort));
-        }
-        if (res.projectDirectory) {
-          setProjectDirDraft(res.projectDirectory);
-        }
-        set({
-          serverEnabled: res.enabled,
-          ...(res.host ? { serverHost: res.host } : {}),
-          ...(res.allowedHosts ? { allowedHosts: res.allowedHosts } : {}),
-          serverPort: res.port,
-          ...(res.webPort ? { webPort: res.webPort } : {}),
-          serverStartOnBoot: res.startOnBoot,
-          ...(res.projectDirectory ? { projectDirectory: res.projectDirectory } : {}),
-          ...(res.runtimeMode ? { hostRuntimeMode: res.runtimeMode } : {}),
-        });
-      }
-    });
-    void api.getHostSettings(s.serverPort).then((res) => {
-      if (cancelled || !res.online || res.error) return;
-      setHostSettingsUpdatedAt(res.updatedAt);
-      set({
-        hostAllowLocalAI: res.allowLocalAI,
-        hostAllowLocalFiles: res.allowLocalFiles,
-        ...(res.runtimeMode ? { hostRuntimeMode: res.runtimeMode } : {}),
-      });
-    });
-    void api.getAbout(s.serverPort).then((res) => {
-      if (cancelled) return;
-      setServerAbout(res);
-    });
+      await refreshServerStatus(false);
+    })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => {
     if (!canConfigureServer && activeTab === "server") {
@@ -345,14 +377,46 @@ export function Settings() {
   const activeThemeDefaultAccent =
     THEME_TOKENS[s.theme]?.css["--ps-accent"] ?? "#7c8bf5";
 
+  const reportServerConfigResult = (
+    res: { online: boolean; ok?: boolean; status?: number; error?: string },
+    successMsg: string,
+    onlineOverride?: boolean,
+  ): boolean => {
+    if (res.online && res.ok) {
+      setServerOnline(onlineOverride ?? true);
+      setServerAuthError(null);
+      toast.success(successMsg);
+      return true;
+    }
+    if (res.status === 403) {
+      setServerOnline(true);
+      toast.warning("Admin permissions are required to change server settings");
+      return false;
+    }
+    if (res.status === 401) {
+      setServerOnline(true);
+      setServerAuthError("Session not authenticated with host server — please sign out and sign in again.");
+      toast.warning("Session expired — please sign in again to save server settings");
+      return false;
+    }
+    if (res.online && res.error) {
+      setServerOnline(true);
+      toast.warning(`Host server returned an error (${res.error})`);
+      return false;
+    }
+    setServerOnline(false);
+    toast.warning("Host server is offline — saved locally, will apply when server is reachable");
+    return false;
+  };
+
   const handleSaveProjectDirectory = async (dirPath?: string) => {
     const target = (dirPath ?? projectDirDraft).trim() || "~/Documents/PubScript";
     setProjectDirDraft(target);
     set({ projectDirectory: target });
     setSavingServerCfg(true);
     try {
-      await api.updateServerConfig({ projectDirectory: target }, s.serverPort);
-      toast.success(`Main project directory set to ${target}`);
+      const res = await api.updateServerConfig({ projectDirectory: target }, s.serverPort);
+      reportServerConfigResult(res, `Main project directory set to ${target}`);
     } finally {
       setSavingServerCfg(false);
     }
@@ -363,11 +427,12 @@ export function Settings() {
     setSavingServerCfg(true);
     try {
       const res = await api.updateServerConfig({ enabled }, s.serverPort);
-      setServerOnline(res.online && enabled);
-      toast.success(
+      reportServerConfigResult(
+        res,
         enabled
           ? `Server enabled (port ${s.serverPort})`
           : "Server toggled off — using Local Offline Storage mode",
+        res.online && enabled,
       );
     } finally {
       setSavingServerCfg(false);
@@ -386,9 +451,9 @@ export function Settings() {
         { host: nextHost, allowedHosts: nextAllowed },
         s.serverPort,
       );
-      setServerOnline(res.online);
-      setActiveRunningHost(res.activeHost ?? nextHost);
-      toast.success(`Host (${nextHost}) & Allowed Hosts updated`);
+      if (reportServerConfigResult(res, `Host (${nextHost}) & Allowed Hosts updated`)) {
+        setActiveRunningHost(res.activeHost ?? nextHost);
+      }
     } finally {
       setSavingServerCfg(false);
     }
@@ -404,9 +469,9 @@ export function Settings() {
     setSavingServerCfg(true);
     try {
       const res = await api.updateServerConfig({ webPort: parsed }, s.serverPort);
-      setServerOnline(res.online);
-      setActiveRunningWebPort(res.activeWebPort ?? parsed);
-      toast.success(`Web App port saved and active on http://localhost:${parsed}`);
+      if (reportServerConfigResult(res, `Web App port saved and active on http://localhost:${parsed}`)) {
+        setActiveRunningWebPort(res.activeWebPort ?? parsed);
+      }
     } finally {
       setSavingServerCfg(false);
     }
@@ -422,9 +487,9 @@ export function Settings() {
     setSavingServerCfg(true);
     try {
       const res = await api.updateServerConfig({ port: parsed }, s.serverPort);
-      setServerOnline(res.online);
-      setActiveRunningPort(res.activePort ?? parsed);
-      toast.success(`API Server port saved (${parsed})`);
+      if (reportServerConfigResult(res, `API Server port saved (${parsed})`)) {
+        setActiveRunningPort(res.activePort ?? parsed);
+      }
     } finally {
       setSavingServerCfg(false);
     }
@@ -435,8 +500,8 @@ export function Settings() {
     setSavingServerCfg(true);
     try {
       const res = await api.updateServerConfig({ startOnBoot }, s.serverPort);
-      setServerOnline(res.online);
-      toast.success(
+      reportServerConfigResult(
+        res,
         startOnBoot
           ? "Enabled Start on System Start (systemd user service & desktop autostart)"
           : "Disabled Start on System Start",
@@ -877,7 +942,7 @@ export function Settings() {
         <div className="ps-settings-group">
           <h3>Projects &amp; Writing</h3>
 
-          {(isDesktop || isAdmin) && (
+          {canConfigureServer && (
             <div className="ps-settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
               <div>
                 <div className="ps-settings-label">Main Project Directory</div>
@@ -1768,24 +1833,56 @@ export function Settings() {
         </div>
       )}
 
-      {/* TAB 4: SERVER & SYSTEM (Desktop mode or Admin — Issues #20 & #23) */}
+      {/* TAB 4: SERVER & SYSTEM (Desktop/Localhost or Admin — Issues #20 & #23) */}
       {activeTab === "server" && canConfigureServer && (
         <div className="ps-settings-group">
-          <h3>Server &amp; System</h3>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <h3 style={{ margin: 0 }}>Server &amp; System</h3>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void refreshServerStatus(true)}
+            >
+              Refresh Status
+            </Button>
+          </div>
 
-          {isDesktop && (
+          {serverAuthError && (
+            <div
+              className="ps-settings-row"
+              style={{
+                borderColor: "color-mix(in srgb, var(--ps-warning) 50%, var(--ps-border))",
+                background: "color-mix(in srgb, var(--ps-warning) 10%, var(--ps-surface))",
+              }}
+            >
+              <div>
+                <div className="ps-settings-label">Host Server Notice</div>
+                <div className="ps-settings-desc">{serverAuthError}</div>
+              </div>
+            </div>
+          )}
+
+          {canConfigureHostNetwork && (
             <div className="ps-settings-row">
               <div>
                 <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <span>PubScript Server</span>
                   <Badge
-                    variant={!s.serverEnabled ? "neutral" : serverOnline ? "success" : "warning"}
+                    variant={
+                      !s.serverEnabled
+                        ? "neutral"
+                        : serverOnline && !serverAuthError
+                          ? "success"
+                          : "warning"
+                    }
                   >
                     {!s.serverEnabled
                       ? "Off (Local Mode)"
-                      : serverOnline
-                        ? `Online · Port ${activeRunningPort ?? s.serverPort}`
-                        : `Standby · Port ${s.serverPort}`}
+                      : serverOnline && serverAuthError
+                        ? "Online · Auth Required"
+                        : serverOnline
+                          ? `Online · Port ${activeRunningPort ?? s.serverPort}`
+                          : `Offline · Port ${s.serverPort}`}
                   </Badge>
                 </div>
                 <div className="ps-settings-desc">
@@ -1942,7 +2039,7 @@ export function Settings() {
             </div>
           </div>
 
-          {!isDesktop ? (
+          {!canConfigureHostNetwork ? (
             <div className="ps-settings-row">
               <div>
                 <div className="ps-settings-label" style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -2237,7 +2334,7 @@ export function Settings() {
                 )}
               </div>
               <div className="ps-settings-desc">
-                {serverAbout?.online ? (
+                {serverAbout?.online && !serverAbout.error ? (
                   <>
                     Runtime:{" "}
                     <strong style={{ textTransform: "capitalize" }}>
@@ -2246,6 +2343,8 @@ export function Settings() {
                     {serverAbout.nodeVersion ? ` · Node ${serverAbout.nodeVersion}` : ""}
                     {serverAbout.gitBranch ? ` · Branch ${serverAbout.gitBranch}` : ""}
                   </>
+                ) : serverAbout?.online && serverAbout.error ? (
+                  `Host server reachable, but returned: ${serverAbout.error}`
                 ) : (
                   "Unable to reach the PubScript host server."
                 )}
@@ -2254,12 +2353,7 @@ export function Settings() {
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => {
-                void api.getAbout(s.serverPort).then((res) => {
-                  setServerAbout(res);
-                  toast.info(res.online ? `Server v${res.version} (${res.gitSha}) reachable` : "Server unreachable");
-                });
-              }}
+              onClick={() => void refreshServerStatus(true)}
             >
               Refresh Status
             </Button>
