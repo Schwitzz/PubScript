@@ -69,7 +69,12 @@ export function Settings() {
   const s = useSettings();
   const isDesktop = s.hostRuntimeMode === "desktop";
   const canConfigureAI = isAdmin || s.hostAllowLocalAI;
-  const canConfigureServer = isAdmin || isDesktop;
+  // Desktop mode OR localhost access (for .deb/Windows installs where server might not be reachable yet)
+  const isLocalhost = typeof window !== "undefined" && 
+    (window.location.hostname === "localhost" || 
+     window.location.hostname === "127.0.0.1" || 
+     window.location.hostname === "0.0.0.0");
+  const canConfigureServer = isAdmin || isDesktop || isLocalhost;
   const set = useSettings((st) => st.set);
   const setTheme = useSettings((st) => st.setTheme);
   const setUIPreset = useSettings((st) => st.setUIPreset);
